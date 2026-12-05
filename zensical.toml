@@ -12,8 +12,9 @@ nav = [
   { "Harnesses and credentials" = "harnesses.md" },
   { "Tasks: extract and audit" = "tasks.md" },
   { "Evidence and the live viewer" = "evidence.md" },
+  { "The classifier" = "classifier.md" },
   { "Docker" = "docker.md" },
-  { "Benchmarks to adapt" = "references.md" },
+  { "Benchmarks to port" = "references.md" },
 ]
 
 [project.theme]

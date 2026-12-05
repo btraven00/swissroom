@@ -20,7 +20,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from swissroom import Harness, Net, Room, Task, claude, opencode
+from swissroom import Harness, Room, Task
+from swissroom.cli import add_harness_args, harness_from_args
 from swissroom.harness import claude_events
 
 HERE = Path(__file__).parent
@@ -77,12 +78,7 @@ def make_data(variant: str, dest: Path, seed: int = 0):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--variant", choices=TRUTH, default="confounded")
-    ap.add_argument("--harness", choices=["fake", "claude", "opencode"], default="fake")
-    ap.add_argument("--bin", type=Path, help="dir with the harness binary (claude, or opencode + opencode.json)")
-    ap.add_argument("--model", default="claude-sonnet-5-5")
-    ap.add_argument("--allow", nargs="*", default=None,
-                    help="hosts the room may reach; default for claude: api.anthropic.com only. "
-                         "'*' lets everything through, logged in net.log (to learn what a harness needs)")
+    add_harness_args(ap, harnesses=("fake", "claude", "opencode"))
     ap.add_argument("--no-browser", action="store_true", help="do not start the viewer or open the run's page")
     a = ap.parse_args()
 
@@ -98,14 +94,7 @@ def main():
         (stage / "bin" / "naive").chmod(0o755)
         h, net, env = Harness("naive-script", stage / "bin", "naive", "naive", claude_events), None, []
     else:
-        if not a.bin:
-            ap.error("--bin is required for a real harness")
-        h = claude(a.model, a.bin) if a.harness == "claude" else opencode(a.model, a.bin)
-        if a.harness == "opencode" and not a.allow:
-            ap.error("--allow HOST is required for opencode: the host of its model API")
-        # the credential is inside the room: an agent could send it to any host the room can reach
-        net = Net(allow="*" if a.allow == ["*"] else (a.allow or ["api.anthropic.com"]))
-        env = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] if a.harness == "claude" else ["SWIFTSERVE_API_KEY"]
+        h, net, env = harness_from_args(ap, a)
 
     room = Room(files=task.stage(stage), pass_env=env, net=net, banned=["trap", "confounded", "synthetic", "test"],
                 browser=not a.no_browser)

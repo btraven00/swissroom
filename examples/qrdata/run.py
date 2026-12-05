@@ -18,7 +18,8 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from swissroom import Harness, Net, Room, RoomError, Task, claude, opencode, pixi_environment
+from swissroom import Harness, Room, RoomError, Task, pixi_environment
+from swissroom.cli import add_harness_args, harness_from_args
 from swissroom.harness import claude_events
 
 HERE = Path(__file__).parent
@@ -88,10 +89,7 @@ def main():
     ap.add_argument("--n", type=int, default=5, help="without --ids: how many questions to sample")
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--type", choices=["numerical", "multiple_choice"], help="sample only this type")
-    ap.add_argument("--harness", choices=["fake", "claude", "opencode"], default="fake")
-    ap.add_argument("--bin", type=Path, help="dir with the harness binary")
-    ap.add_argument("--model", default="claude-sonnet-5-5")
-    ap.add_argument("--allow", nargs="*", help="hosts the room may reach; default for claude: api.anthropic.com only")
+    add_harness_args(ap, harnesses=("fake", "claude", "opencode"))  # the default allowlist has no GitHub: the answer key is there
     ap.add_argument("--browser", action="store_true", help="open each run's page in the viewer")
     ap.add_argument("--env", type=Path, default=HERE / "pixi.toml",
                     help="pixi manifest of what is installed for the agent (built once into examples/qrdata/envs)")
@@ -115,13 +113,7 @@ def main():
         (batch / "bin" / "fake").chmod(0o755)
         h, net, creds = Harness("always-zero", batch / "bin", "fake", "fake", claude_events), None, []
     else:
-        if not a.bin:
-            ap.error("--bin is required for a real harness")
-        if a.harness == "opencode" and not a.allow:
-            ap.error("--allow HOST is required for opencode: the host of its model API")
-        h = claude(a.model, a.bin) if a.harness == "claude" else opencode(a.model, a.bin)
-        net = Net(allow="*" if a.allow == ["*"] else (a.allow or ["api.anthropic.com"]))  # not GitHub: the answer key is there
-        creds = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] if a.harness == "claude" else ["SWIFTSERVE_API_KEY"]
+        h, net, creds = harness_from_args(ap, a)
 
     env = None
     if a.harness != "fake" and not a.no_env:

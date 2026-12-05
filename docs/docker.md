@@ -57,3 +57,9 @@ To build and test locally:
 docker build -t swissroom:dev .
 tests/in-image.sh swissroom:dev
 ```
+
+## Apptainer
+
+The same image runs under Apptainer with no extra flags: `apptainer exec docker://ghcr.io/btraven00/swissroom ...`.
+Apptainer mounts its root "unbindable", which bubblewrap cannot bind from; swissroom detects that and starts the
+room from a private copy of the mount table (`unshare --user --mount --propagation private`).

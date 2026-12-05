@@ -21,6 +21,7 @@ import tomllib
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from swissroom import evidence
 from swissroom.classify import Classifier
@@ -39,6 +40,15 @@ class Net:
     allow: list | str = field(default_factory=list)  # "*" = the whole internet (logged), but not this machine or its local network; entries as in proxy.allowed
     forward: list = field(default_factory=list)  # host 127.0.0.1 ports reachable at the same port inside
 
+    @classmethod
+    def for_url(cls, url: str) -> "Net":
+        """The way to one server and nothing else: a port forward when it is on this machine, else its host."""
+        u = urlsplit(url)
+        port = u.port or (443 if u.scheme == "https" else 80)
+        if u.hostname in ("127.0.0.1", "localhost", "::1"):
+            return cls(forward=[port])
+        return cls(allow=[f"{u.hostname}:{port}"])
+
 
 class LeakError(Exception):
     pass
@@ -54,6 +64,15 @@ def tool(name: str) -> str:
     if not path:
         raise RoomError(f"{name} is not installed on the host")
     return path
+
+
+def unlock_root() -> list:
+    """A command prefix for bwrap where the root mount is "unbindable" (inside Apptainer), which makes every
+    bind fail with EINVAL: a private copy of the mount table, same user, lifts it. Empty elsewhere."""
+    with open("/proc/self/mountinfo") as f:
+        if not any(l.split()[4] == "/" and "unbindable" in l.split(" - ")[0] for l in f):
+            return []
+    return [tool("unshare"), "--user", "--map-current-user", "--mount", "--propagation", "private"]
 
 
 def base_args(net) -> list:
@@ -80,7 +99,7 @@ def build(host_dir: Path, at: str, cmd: list, path: str = "/usr/bin", ro: dict |
     a += ["--tmpfs", "/tmp", "--tmpfs", "/home", "--dir", "/home/builder", "--bind", str(host_dir), at, "--chdir", at]
     for inside, host in (ro or {}).items():
         a += ["--ro-bind", str(host), inside]
-    subprocess.run([tool("bwrap"), *a, "--", *cmd], check=True,
+    subprocess.run([*unlock_root(), tool("bwrap"), *a, "--", *cmd], check=True,
                    env={"HOME": "/home/builder", "PATH": path, "LANG": "C.UTF-8", **(env or {})})
 
 
@@ -305,6 +324,7 @@ class Room:
         if self.trace:
             cmd = [tool("strace"), "-f", "-qq", "-s", "4096", "-e", "trace=execve,openat", "-e", "signal=none",
                    "-o", str(out / "trace.log"), *cmd]
+        cmd = [*unlock_root(), *cmd]  # outside strace: the trace still starts at bwrap
 
         m = {**(meta or {}), "harness": harness.name, "turns": turns, "net": net_label(self.net),
              "ro": {inside: str(host) for inside, host in ro.items()}, "env": self.env,

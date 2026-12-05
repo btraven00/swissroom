@@ -121,9 +121,31 @@ def claude(model: str, bin: Path) -> Harness:
                    env={"DISABLE_AUTOUPDATER": "1"})
 
 
-def opencode(model: str, bin: Path) -> Harness:
-    """bin holds the opencode binary and its opencode.json. --standalone: never attach to a service outside."""
+def opencode_config(model: str, base_url: str, api_key_env: str | None = None,
+                    context: int = 131072, output: int = 16384) -> dict:
+    """An opencode configuration for one model on an OpenAI-compatible server (vLLM, llama.cpp, Ollama, ...).
+    The key is named, never written: opencode reads it from the variable api_key_env inside the room."""
+    return {
+        "$schema": "https://opencode.ai/config.json", "autoupdate": False, "share": "disabled",
+        "permission": {"edit": "allow", "bash": "allow", "webfetch": "allow"},
+        "model": f"local/{model}",
+        "provider": {"local": {
+            "npm": "@ai-sdk/openai-compatible", "name": "local",
+            "options": {"baseURL": base_url, "apiKey": f"{{env:{api_key_env}}}" if api_key_env else "none"},
+            "models": {model: {"name": model, "tool_call": True, "limit": {"context": context, "output": output}}}}},
+    }
+
+
+def opencode(model: str, bin: Path, base_url: str | None = None, api_key_env: str | None = None, **limits) -> Harness:
+    """bin holds the opencode binary. --standalone: never attach to a service outside.
+    With base_url: model is the model's name on that OpenAI-compatible server, and the configuration is made here
+    (opencode_config; limits: context=, output= in tokens). The room must be able to reach the server:
+    Net.for_url(base_url). Without base_url: model is provider/model as in bin/opencode.json."""
+    if base_url:
+        env = {"OPENCODE_CONFIG_CONTENT": json.dumps(opencode_config(model, base_url, api_key_env, **limits))}
+        model = f"local/{model}"
+    else:
+        env = {"OPENCODE_CONFIG": "/opt/harness/opencode.json"}
     m = shlex.quote(model)
     base = f"opencode run --standalone --auto --format json -m {m}"
-    return Harness("opencode", Path(bin), f'{base} "$TURN"', f'{base} --continue "$TURN"', opencode_events,
-                   env={"OPENCODE_CONFIG": "/opt/harness/opencode.json"})
+    return Harness("opencode", Path(bin), f'{base} "$TURN"', f'{base} --continue "$TURN"', opencode_events, env=env)

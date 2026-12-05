@@ -312,3 +312,27 @@ def test_credentials_stay_out_of_the_records(tmp_path, monkeypatch):
     assert "key is [REDACTED:FAKE_KEY]" in report and "[REDACTED:anthropic]" in report and "sk-ant" not in report
     done = json.loads((out / "meta.json").read_text())["scrubbed"]
     assert done["work/note.txt"] == 1 and "work/report.md" in done
+
+
+def test_local_model_harness_and_options():
+    import argparse
+    from swissroom.cli import add_harness_args, harness_from_args
+    from swissroom.harness import opencode
+    assert Net.for_url("http://127.0.0.1:8001/v1") == Net(forward=[8001])
+    assert Net.for_url("https://llm.example.org/v1") == Net(allow=["llm.example.org:443"])
+    h = opencode("qwen", "/x", base_url="http://127.0.0.1:8001/v1", api_key_env="K")
+    cfg = json.loads(h.env["OPENCODE_CONFIG_CONTENT"])
+    assert cfg["provider"]["local"]["options"] == {"baseURL": "http://127.0.0.1:8001/v1", "apiKey": "{env:K}"}
+    assert "-m local/qwen" in h.first and "qwen" in cfg["provider"]["local"]["models"]
+    assert "OPENCODE_CONFIG" in opencode("p/m", "/x").env  # without a URL: the opencode.json next to the program
+
+    ap = argparse.ArgumentParser()
+    add_harness_args(ap)
+    parse = lambda *args: harness_from_args(ap, ap.parse_args(["--bin", "/x", *args]))
+    h, net, env = parse()
+    assert h.name == "claude-code" and net == Net(allow=["api.anthropic.com"]) and "ANTHROPIC_API_KEY" in env
+    assert parse("--allow", "*")[1].allow == "*"
+    h, net, env = parse("--harness", "opencode", "--model", "qwen", "--base-url", "http://localhost:8001/v1", "--pass-env", "K")
+    assert net == Net(forward=[8001]) and env == ["K"] and "{env:K}" in h.env["OPENCODE_CONFIG_CONTENT"]
+    with pytest.raises(SystemExit):
+        parse("--harness", "opencode", "--model", "p/m")  # no way to its server given

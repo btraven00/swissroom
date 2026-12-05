@@ -57,11 +57,6 @@ run, including the agent's own files. An agent that prints its key therefore doe
 swissroom-scrub runs/        # scrub existing runs in place; --env NAME ... adds variables to redact by value
 ```
 
-!!! warning "Runs made before 5 December 2026"
-    Earlier versions passed the environment on bubblewrap's command line, so the credential was recorded in
-    `trace.log` and `session.log`. Run `swissroom-scrub` on those runs before sharing them, and renew the
-    credential if any were shared unscrubbed.
-
 In a run, `session.log`'s first event shows `"apiKeySource"`. It is `"none"` when the subscription token was used.
 
 ### Which binary
@@ -81,6 +76,35 @@ exist inside the room, so binding `~/.local/bin` fails.
 It runs `opencode run --standalone --auto --format json -m MODEL` and `--continue` for later turns. `--standalone`
 keeps it from attaching to an opencode service outside the room. Its config is `opencode.json` in the `bin` folder.
 For a model server on the host, forward the port: `Net(allow=[], forward=[8001])`.
+
+### A local model
+
+For a model behind an OpenAI-compatible server (vLLM, llama.cpp, Ollama), give the server's address and swissroom
+writes opencode's configuration itself. The `bin` folder then needs only the `opencode` program:
+
+```python
+from swissroom import Net, Room, opencode
+
+url = "http://127.0.0.1:8001/v1"
+h = opencode("qwen3.8", bin="harness-opencode/", base_url=url, api_key_env="MY_KEY")   # the model's name on that server
+room = Room(files=..., net=Net.for_url(url), pass_env=["MY_KEY"])
+```
+
+- `Net.for_url(url)` gives the room a way to that server and nothing else: a port forward when the server is on
+  this machine, otherwise that one host.
+- `api_key_env` names the variable that holds the key; leave it out for a server without one. The key itself is
+  never written into the configuration.
+- `context=` and `output=` set the model's token limits (defaults 131072 and 16384).
+- opencode also tries to reach `models.opencode.ai`; the room refuses it and the run goes on.
+
+The examples take the same from the command line:
+
+```bash
+uv run examples/qrdata/run.py --n 5 --harness opencode --bin harness-opencode/ \
+    --model qwen3.8 --base-url http://127.0.0.1:8001/v1 --pass-env MY_KEY
+```
+
+`swissroom.cli` has these options (`add_harness_args`, `harness_from_args`) for your own scripts.
 
 opencode's JSON output has no end-of-run event, so `usage.finished` is `None` for it.
 

@@ -25,6 +25,8 @@ RUN --mount=from=build,source=/dist,target=/dist \
     --mount=from=ghcr.io/astral-sh/uv:0.13.13,source=/uv,target=/bin/uv \
     uv venv /opt/venv --python /usr/bin/python3 \
  && uv pip install --no-cache --python /opt/venv /dist/*.whl
+# pixi stays in the image: pixi_environment() builds the agents' environments with it
+COPY --from=ghcr.io/prefix-dev/pixi:0.71.2 /usr/local/bin/pixi /usr/local/bin/pixi
 RUN useradd --uid 1000 --create-home --shell /bin/bash room && mkdir /runs && chown 1000 /runs
 USER 1000
 WORKDIR /home/room

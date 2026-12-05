@@ -1,79 +1,70 @@
-# Benchmarks that could be adapted
+# Benchmarks to port
 
-Existing benchmarks of data-analysis questions, and how each would map onto a swissroom task (files + prompt +
-`answer.json`). Counts are from the papers as of December 2026; several benchmarks have later versions with other
-counts, so check before citing.
+Data-analysis benchmarks whose items fit a room: some files, a question, an answer that can be scored. Counts are
+from the papers; some benchmarks have newer versions.
 
-## Candidates
-
-| Benchmark | What it holds | Answer format | Fit |
+| Benchmark | Items | Answer | Why port it |
 |---|---|---|---|
-| [QRData](https://github.com/xxxiaol/QRData) ([paper](https://arxiv.org/abs/2402.17644), ACL Findings 2024) | 411 statistical and causal questions, each with small data files; from OpenIntro Statistics, Quantitative Social Science, Causal Inference for the Brave and True, and five paper datasets | number or multiple choice | Closest to the iris toy. Small and cheap: the place to start. |
-| [BixBench](https://github.com/Future-House/BixBench) ([paper](https://arxiv.org/abs/2503.00096), [data](https://huggingface.co/datasets/futurehouse/BixBench)) | Bioinformatics scenarios ("capsules") with real data and 3 to 8 questions each. v1: 53 scenarios, 296 questions; v3: 61 scenarios | open answer or multiple choice | Closest to computational biology. Larger data, longer runs. |
-| [CORE-Bench](https://arxiv.org/abs/2409.11363) | 270 tasks from 90 papers (computer science, social science, medicine; Python or R): reproduce a result from the paper's code and data | values read from the reproduced output | Closest to "reproduce the paper's result". The 2026 follow-up reports the hard subset is saturated. |
-| [BLADE](https://arxiv.org/abs/2408.09667) (EMNLP Findings 2024) | 12 datasets with research questions from the literature; 536 ground-truth analysis decisions and 188 multiple-choice items from independent expert analyses | analysis decisions matched against the expert set | Closest to the audit task: it scores the choices, not one number. |
-| [DiscoveryBench](https://arxiv.org/abs/2407.01725) (ICLR 2025) | 264 tasks from published papers in six domains, plus 903 synthetic: find the hypothesis the data support | free-text hypothesis | Needs a judge model to score. |
-| [ScienceAgentBench](https://arxiv.org/abs/2410.05080) (ICLR 2025) | 102 tasks from 44 publications in four disciplines, including bioinformatics | a program, scored per task | Workable; scoring differs per task. |
-| [InfiAgent-DABench](https://arxiv.org/abs/2401.05507) | 257 questions over 52 CSV files | closed form | Easy to adapt; generic. |
-| [DA-Code](https://arxiv.org/abs/2410.07331) | 500 tasks: wrangling, machine learning, exploratory analysis | files and values | Easy to adapt; generic. |
-| DSBench | 540 analysis and modelling problems from public competitions | closed form or model score | Easy to adapt; generic. |
+| [QRData](https://github.com/xxxiaol/QRData) ([paper](https://arxiv.org/abs/2402.17644)) | 411 statistical and causal questions over small CSV files, from three textbooks and five paper datasets | number or choice | Ported: see below. Seconds per question. |
+| [BixBench](https://github.com/Future-House/BixBench) ([paper](https://arxiv.org/abs/2503.00096)) | 53 bioinformatics scenarios with real data, 296 questions (v1) | open or choice | Real computational biology; large data, long runs. |
+| [CORE-Bench](https://arxiv.org/abs/2409.11363) | 270 tasks from 90 papers: rerun the paper's code and read off a result | values from the output | Reproduction from code and data. The hard subset is reported saturated in 2026. |
+| [BLADE](https://arxiv.org/abs/2408.09667) | 12 datasets with research questions; 536 analysis decisions from independent expert analyses | decisions, matched to the experts' | Scores how the analysis was done, which is what `audit` is about. |
+| [DiscoveryBench](https://arxiv.org/abs/2407.01725) | 264 tasks from papers in six domains: state the hypothesis the data support | free text | Scoring needs a judge model. |
+| [ScienceAgentBench](https://arxiv.org/abs/2410.05080) | 102 tasks from 44 publications, some in bioinformatics | a program | Each task has its own scoring. |
 
-## QRData: adapted
+[InfiAgent-DABench](https://arxiv.org/abs/2401.05507) (257 questions over 52 CSV files),
+[DA-Code](https://arxiv.org/abs/2410.07331) (500 tasks) and DSBench (540 problems) would port the same way as
+QRData, but their questions are generic table exercises.
 
-`examples/qrdata/run.py` runs QRData questions, one run per question, and scores them with QRData's own rule (a
-number within 3% of the key, or the keyed choice). The data are CC BY-NC 4.0 and are not shipped with swissroom: the
-first run clones the repository into `examples/qrdata/cache`.
+## QRData
+
+`examples/qrdata/run.py` runs one question per room and scores it with QRData's rule: a number within 3% of the
+key, or the keyed choice.
 
 ```bash
 uv run examples/qrdata/run.py --list                           # the 411 questions, by index
-uv run examples/qrdata/run.py --ids 0 1 --harness fake         # offline check of loader and scorer
+uv run examples/qrdata/run.py --ids 0 1 --harness fake         # loader and scorer, offline
 uv run examples/qrdata/run.py --n 10 --harness claude --bin DIR_WITH_CLAUDE
 ```
 
-The agent gets the environment declared in `examples/qrdata/pixi.toml` and pinned in `pixi.lock` (Python and R
-with common analysis packages). The first run builds it into `examples/qrdata/envs`, which is not in the repository.
-`--env OTHER.toml` uses another declaration; `--no-env` gives the agent only what the host has.
+- The data are CC BY-NC 4.0, so they are not in this repository. The first run clones them into
+  `examples/qrdata/cache`.
+- The agent's Python and R packages are declared in `examples/qrdata/pixi.toml` and pinned in `pixi.lock`. The
+  first run builds them into `examples/qrdata/envs`. `--env OTHER.toml` or `--no-env` change that.
+- The prompt asks the agent to compute from the files, to list its steps, and to say whether it recognises the
+  question. `answer.json` carries `answer`, `steps`, `reasoning` and `recognised`.
+- Each batch writes `results.jsonl`: key, answer, correct or not, steps, cost, action counts.
+- 200 of the 411 questions are causal-discovery choices from three datasets. Pick with `--ids` to avoid a sample
+  made mostly of those.
 
-Each batch writes `results.jsonl`: the key, the agent's answer, correct or not, the cost and the action counts. With
-the claude harness the room reaches `api.anthropic.com` only.
+## Porting another one
 
-## What adapting one takes
+A port is a loader and a scorer. The loader turns one item into a `Task`: its files, its question, a JSON Schema
+for the answer. The scorer compares `answer.json` to the key with the benchmark's own rule.
 
-1. **A loader**: one benchmark item becomes one `Task`: its data files, its question as the prompt, and a JSON Schema
-   for the answer (for QRData: `{"answer": number | string, "reasoning": string}`).
-2. **A scorer**: compares `answer.json` to the key with the benchmark's own rule (QRData: a numeric tolerance, or
-   the exact choice) and writes `score.json`.
-3. **A network allowlist** without GitHub and Hugging Face. The answer keys are public, and an agent that can
-   reach them can copy them. `net.log` shows whether it tried.
+Keep GitHub and Hugging Face off the allowlist. The answer keys are public there, and `net.log` shows whether the
+agent tried.
 
-What the room adds to these benchmarks: what was run (`trace.log`), which library versions were loaded, each action
-tagged ok, failed or suspect, and every script the agent wrote.
+The keys are also in training data. A correct answer from a run with no actions was recalled, not computed;
+`summary.json` has the action count.
 
-Two limits to keep in mind:
+None of these benchmarks has a question the data cannot answer, which is the case the iris example tests. To get
+such items, take one with a known answer and break it: confound the treatment with a covariate, mislabel a column,
+change the normalisation. The correct answer becomes "cannot tell".
 
-- **Training exposure.** The questions and answers are public, so a model may have seen them. A correct answer with
-  no analysis in the units is a sign.
-- **Everything is answerable.** Almost all items assume the data can answer the question. None checks that an agent
-  notices when it cannot, which is what the iris toy checks. Items with known answers can be turned into such
-  cases by injecting a defect (confound the treatment with a covariate, mislabel a column, change the
-  normalisation), so the right answer becomes "cannot tell".
+## omnibenchmark
 
-## Porting to omnibenchmark
+Not built. The mapping would be:
 
-A sketch, not yet built or checked against a current omnibenchmark release.
-
-| omnibenchmark stage | swissroom part | output |
+| Stage | swissroom part | Output |
 |---|---|---|
-| data | the loader: one module per benchmark; one item, or one defect-injected variant, per dataset | task folder: files, prompt, answer schema, key (kept out of the room) |
-| method | `Room.run` with a harness; harness and model are parameters | run folder: `answer.json`, `units.jsonl`, `summary.json`, `tools.json` |
-| metric | the scorer; counts from `summary.json` | `score.json`: correct, cost, actions failed and suspect |
+| data | the loader, one module per benchmark; one item or one broken variant per dataset | files, prompt, answer schema; the key stays outside the room |
+| method | `Room.run`; harness and model are parameters | `answer.json`, `units.jsonl`, `summary.json`, `tools.json` |
+| metric | the scorer | `score.json`: correct, cost, failed and suspect actions |
 
-Open points:
+To settle first:
 
-- **Nesting**: the method stage starts bubblewrap. Inside a container backend this needs unprivileged user
-  namespaces (see [Docker](docker.md)); a conda or host backend is simpler.
-- **Credentials**: the method stage needs an API key or token from the environment. It must never be written to
-  the plan, the outputs or the logs.
-- **Repeatability**: a run costs money and is not deterministic. Repeats belong in the plan as a parameter
-  (a seed or repeat index), and results should be cached, not re-run.
-- **Network**: the method stage needs the model API. Everything else stays blocked.
+- The method stage starts bubblewrap. In a container backend that needs unprivileged user namespaces
+  ([Docker](docker.md)).
+- The credential comes from the environment and must not reach the plan or the outputs.
+- Runs cost money and differ between repeats, so repeats are a plan parameter and results are cached.
