@@ -7,7 +7,7 @@ The image has swissroom and everything a room needs: bubblewrap, strace, util-li
 docker run --rm -it \
   --security-opt seccomp=unconfined --security-opt apparmor=unconfined --security-opt systempaths=unconfined \
   -v "$PWD/runs:/runs" -p 127.0.0.1:8765:8765 \
-  ghcr.io/OWNER/swissroom
+  ghcr.io/btraven00/swissroom
 ```
 
 ## Why the three flags
@@ -39,7 +39,7 @@ Mount the harness folder and your data, and pass the credential through:
 docker run --rm -it --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
   --security-opt systempaths=unconfined -e CLAUDE_CODE_OAUTH_TOKEN \
   -v "$PWD/harness:/harness:ro" -v "$PWD/runs:/runs" -v "$PWD/study.py:/home/room/study.py:ro" \
-  ghcr.io/OWNER/swissroom python3 study.py
+  ghcr.io/btraven00/swissroom python3 study.py
 ```
 
 The image runs as uid 1000. If your user has another uid, add `--user "$(id -u):$(id -g)"` so the files in `runs/`

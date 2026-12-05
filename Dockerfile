@@ -4,7 +4,7 @@
 #
 # Rooms need user namespaces, which Docker's default seccomp and AppArmor profiles block:
 #   docker run --rm -it --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
-#     -v "$PWD/runs:/runs" -p 127.0.0.1:8765:8765 ghcr.io/OWNER/swissroom
+#     -v "$PWD/runs:/runs" -p 127.0.0.1:8765:8765 ghcr.io/btraven00/swissroom
 
 FROM debian:trixie-slim AS build
 COPY --from=ghcr.io/astral-sh/uv:0.13.13 /uv /bin/uv

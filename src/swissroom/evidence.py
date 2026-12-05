@@ -15,6 +15,7 @@ Sources (harness-agnostic):
 Everything under /opt/harness (the harness) and /opt/swissroom (runner, bridge) is dropped.
 """
 
+import argparse
 import json
 import re
 import shutil
@@ -174,9 +175,13 @@ def summarise(run: Path) -> dict:
 
 
 def main():
+    ap = argparse.ArgumentParser(description="Rebuild tools.json and scripts/ for runs; print one TSV row per (run, kind, name, count).")
+    ap.add_argument("runs", nargs="+", type=Path, help="run folders")
+    a = ap.parse_args()
+    for bad in (r for r in a.runs if not r.is_dir()):
+        ap.error(f"not a run folder: {bad}")
     print("run\tkind\tname\tcount")
-    for arg in sys.argv[1:]:
-        run = Path(arg)
+    for run in a.runs:
         for kind, items in summarise(run).items():
             if kind in ("shell_commands", "usage", "n_scripts_collected"):
                 continue  # in tools.json; not count-like

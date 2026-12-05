@@ -53,6 +53,7 @@ aside { font-size: 13px; position: sticky; top: 30px; align-self: start; max-hei
 .cell.action.suspect { border-left-color: var(--amber); }
 .cell.action.running { border-left-color: var(--ink); }
 .cell.prompt { background: var(--asked); border-left-color: var(--blue); }
+.cell.prompt details { margin-top: 0; }
 .cell.message .body { max-width: 82ch; }
 .md p { margin: 0 0 0.5em; white-space: pre-line; } .md > :last-child { margin-bottom: 0; }
 .md h3, .md h4, .md h5, .md h6 { font-size: 14px; font-weight: 700; margin: 0.6em 0 0.25em; }

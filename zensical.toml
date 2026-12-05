@@ -1,5 +1,7 @@
 [project]
 site_name = "swissroom"
+site_url = "https://btraven00.github.io/swissroom/"
+repo_url = "https://github.com/btraven00/swissroom"
 site_description = "Run coding agents in a sealed room and keep the evidence of what they did"
 
 nav = [

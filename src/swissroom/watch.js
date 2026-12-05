@@ -167,8 +167,13 @@ function render(u) {
   const body = el('div', 'body');
   if (u.type === 'action') action(u, body);
   else if (u.type === 'prompt') {
-    body.append(el('div', 'label', `Prompt, turn ${u.turn}`), el('div', null, u.text));
-    body.lastChild.style.whiteSpace = 'pre-wrap';
+    const text = el('div', null, u.text);
+    text.style.whiteSpace = 'pre-wrap';
+    if (u.turn === 1) {  // already in the Given box: folded, one click away
+      const d = el('details');
+      d.append(el('summary', null, 'Prompt, turn 1 (shown in Given above)'), text);
+      body.append(d);
+    } else body.append(el('div', 'label', `Prompt, turn ${u.turn}`), text);
   } else if (u.type === 'result') body.textContent = `Turn ${u.turn} done: ${plural(u.steps ?? 0, 'step')}, $${(u.cost || 0).toFixed(2)}, ${u.seconds}s`;
   else if (u.type === 'message') body.append(markdown(u.text || ''));
   else body.textContent = u.text;

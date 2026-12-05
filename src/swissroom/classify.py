@@ -16,6 +16,7 @@ of failures exists. summary.json adds tools, programs, languages, libraries with
   swissroom-classify runs/*      # rebuild units.jsonl and summary.json; one TSV row per run
 """
 
+import argparse
 import hashlib
 import json
 import re
@@ -442,9 +443,14 @@ def loaded_versions(run: Path) -> dict:
 
 
 def main():
+    ap = argparse.ArgumentParser(description="Rebuild units.jsonl and summary.json for runs; print one TSV row per run.")
+    ap.add_argument("runs", nargs="+", type=Path, help="run folders")
+    args = ap.parse_args()
+    for bad in (r for r in args.runs if not r.is_dir()):
+        ap.error(f"not a run folder: {bad}")
     print("run\tactions\tok\tfailed\tsuspect\terrors\tscripts\tlibraries")
-    for arg in sys.argv[1:]:
-        s = Classifier(Path(arg)).finish_run()
+    for arg in args.runs:
+        s = Classifier(arg).finish_run()
         a = s["actions"]
         print(f"{Path(arg).name}\t{a['total']}\t{a['ok']}\t{a['failed']}\t{a['suspect']}\t"
               f"{','.join(f'{k}:{v}' for k, v in a['errors'].items())}\t{len(s['scripts'])}\t"

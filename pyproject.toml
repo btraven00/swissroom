@@ -17,6 +17,11 @@ classifiers = [
     "Topic :: Security",
 ]
 
+[project.urls]
+Documentation = "https://btraven00.github.io/swissroom/"
+Repository = "https://github.com/btraven00/swissroom"
+Issues = "https://github.com/btraven00/swissroom/issues"
+
 [project.scripts]
 swissroom-watch = "swissroom.watch:main"
 swissroom-evidence = "swissroom.evidence:main"
