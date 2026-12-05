@@ -119,3 +119,22 @@ prompt = question + "\n" + env.describe()   # "Installed and ready to use: Pytho
 - The exact versions installed are in `lock.json` in the environment's folder and are copied into each run's
   `meta.json` under `environment`. `summary.json` still reports what was actually loaded, from the trace.
 - Inside the room it is at `/opt/env`, read-only: the agent cannot change it.
+
+### Declared with pixi
+
+To keep the declaration in your repository and the environment out of it, write a `pixi.toml` and build from it:
+
+```python
+from swissroom import pixi_environment
+
+env = pixi_environment("envs", "pixi.toml")     # conda packages: its own Python and R, nothing from the host
+room = Room(files=..., environment=env)
+```
+
+- With a `pixi.lock` next to the manifest, exactly those versions are installed. Without one, pixi resolves the
+  versions and writes `pixi.lock` next to the manifest. Commit both files; ignore the `envs/` folder.
+- The environment is rebuilt only when the manifest or the lock changes.
+- Needs `pixi` on the host. Only `bin/` is put on `PATH`: packages that need conda's activation scripts to set
+  variables are not supported.
+- `examples/qrdata/pixi.toml` is an example: Python with pandas, scipy, statsmodels and scikit-learn, and R with
+  dplyr, tidyr, readr and broom (about 1.7 GB built).

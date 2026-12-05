@@ -18,7 +18,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from swissroom import Harness, Net, Room, RoomError, Task, claude, environment, opencode
+from swissroom import Harness, Net, Room, RoomError, Task, claude, opencode, pixi_environment
 from swissroom.harness import claude_events
 
 HERE = Path(__file__).parent
@@ -93,10 +93,9 @@ def main():
     ap.add_argument("--model", default="claude-sonnet-5-5")
     ap.add_argument("--allow", nargs="*", help="hosts the room may reach; default for claude: api.anthropic.com only")
     ap.add_argument("--browser", action="store_true", help="open each run's page in the viewer")
-    ap.add_argument("--python-packages", nargs="*", default=["pandas", "numpy", "scipy", "statsmodels", "scikit-learn"],
-                    help="installed for the agent, built once into examples/qrdata/envs; give none for no Python environment")
-    ap.add_argument("--r-packages", nargs="*", default=["dplyr", "tidyr", "readr", "broom"],
-                    help="R packages installed for the agent; give none for no R library")
+    ap.add_argument("--env", type=Path, default=HERE / "pixi.toml",
+                    help="pixi manifest of what is installed for the agent (built once into examples/qrdata/envs)")
+    ap.add_argument("--no-env", action="store_true", help="no environment: the agent finds only the host's /usr")
     ap.add_argument("--runs", type=Path, default=HERE / "runs", help="where the batch folder is created")
     a = ap.parse_args()
 
@@ -125,9 +124,9 @@ def main():
         creds = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] if a.harness == "claude" else ["SWIFTSERVE_API_KEY"]
 
     env = None
-    if a.harness != "fake" and (a.python_packages or a.r_packages):
-        print("environment: building or reusing", ", ".join([*a.python_packages, *a.r_packages]))
-        env = environment(HERE / "envs", python=a.python_packages, r=a.r_packages)
+    if a.harness != "fake" and not a.no_env:
+        print(f"environment: {a.env} (the first build downloads about 1.7 GB)")
+        env = pixi_environment(HERE / "envs", a.env)
     rules = RULES + ("\n" + env.describe() if env else "")
     results = []
     with zipfile.ZipFile(a.qrdata / "benchmark" / "data.zip") as z:

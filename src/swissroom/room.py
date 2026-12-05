@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import tomllib
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -72,7 +73,7 @@ def base_args(net) -> list:
     return a
 
 
-def build(host_dir: Path, at: str, cmd: list, path: str = "/usr/bin", ro: dict | None = None):
+def build(host_dir: Path, at: str, cmd: list, path: str = "/usr/bin", ro: dict | None = None, env: dict | None = None):
     """Run cmd with host_dir writable at `at` and the host network, e.g. install an environment at the path
     rooms will mount it at, so absolute prefixes match."""
     a = base_args("host")
@@ -80,7 +81,7 @@ def build(host_dir: Path, at: str, cmd: list, path: str = "/usr/bin", ro: dict |
     for inside, host in (ro or {}).items():
         a += ["--ro-bind", str(host), inside]
     subprocess.run([tool("bwrap"), *a, "--", *cmd], check=True,
-                   env={"HOME": "/home/builder", "PATH": path, "LANG": "C.UTF-8"})
+                   env={"HOME": "/home/builder", "PATH": path, "LANG": "C.UTF-8", **(env or {})})
 
 
 ENV_AT = "/opt/env"  # where a pre-built environment sits inside the room
@@ -93,11 +94,13 @@ class Env:
 
     @property
     def path(self) -> list:
+        if "prefix" in self.lock:  # built by pixi
+            return [self.lock["prefix"] + "/bin"]
         return [f"{ENV_AT}/py/bin"] if "python" in self.lock else []
 
     @property
     def env(self) -> dict:
-        return {"R_LIBS": f"{ENV_AT}/R"} if "r" in self.lock else {}
+        return {"R_LIBS": f"{ENV_AT}/R"} if "r" in self.lock and "prefix" not in self.lock else {}
 
     def describe(self) -> str:
         """One paragraph for the prompt: what is installed."""
@@ -122,6 +125,52 @@ def r_repository() -> str:
     if code.strip('"') in ("jammy", "noble", "bookworm"):
         return f"https://packagemanager.posit.co/cran/__linux__/{code.strip(chr(34))}/latest"
     return "https://cloud.r-project.org"
+
+
+PIXI_PREFIX = f"{ENV_AT}/.pixi/envs/default"
+
+
+def pixi_environment(cache: Path, manifest: Path) -> Env:
+    """The environment declared in a pixi.toml (conda packages: its own Python and R, nothing from the host),
+    built once under cache/ and reused. With a pixi.lock next to the manifest, exactly those versions are
+    installed; without one, pixi resolves and the new pixi.lock is written next to the manifest: commit it.
+    Needs pixi on the host."""
+    manifest = Path(manifest).resolve()
+    lockfile = manifest.with_name("pixi.lock")
+    text = manifest.read_text()
+
+    def folder() -> Path:  # one per manifest + lock
+        return Path(cache).resolve() / hashlib.sha256(text.encode() + (lockfile.read_bytes() if lockfile.exists() else b"")).hexdigest()[:12]
+
+    d = folder()
+    if (d / "lock.json").exists():
+        return Env(d, json.loads((d / "lock.json").read_text()))
+    shutil.rmtree(d, ignore_errors=True)  # a build that stopped half-way
+    d.mkdir(parents=True)
+    shutil.copy2(manifest, d / "pixi.toml")
+    if lockfile.exists():
+        shutil.copy2(lockfile, d / "pixi.lock")
+    flag = "--locked" if lockfile.exists() else ""
+    # the download cache goes on disk (the builder's home is in memory) and is deleted afterwards
+    build(d, ENV_AT, ["sh", "-c", f"/opt/pixi install {flag} --manifest-path {ENV_AT}/pixi.toml && "
+                      f"/opt/pixi list --manifest-path {ENV_AT}/pixi.toml --json > {ENV_AT}/packages.json"],
+          ro={"/opt/pixi": Path(tool("pixi")).resolve()}, env={"PIXI_CACHE_DIR": f"{ENV_AT}/.cache", "PIXI_NO_UPDATE_CHECK": "1"})
+    shutil.rmtree(d / ".cache", ignore_errors=True)
+    if not lockfile.exists():
+        shutil.copy2(d / "pixi.lock", lockfile)
+        d = d.rename(folder())  # the name now includes the lock, so the next call finds it
+    versions = {p["name"]: p["version"] for p in json.loads((d / "packages.json").read_text())}
+    asked = [n for n in tomllib.loads(text).get("dependencies", {}) if n not in ("python", "r-base")]
+    r = [n[2:] for n in asked if n.startswith("r-")]  # conda names R packages r-dplyr
+    py = [n for n in asked if not n.startswith("r-")]
+    lock = {"spec": {"pixi": manifest.name, "python": py, "r": r}, "prefix": PIXI_PREFIX,
+            "built": datetime.now().astimezone().isoformat(timespec="seconds"), "packages": versions}
+    if "python" in versions:
+        lock |= {"python": {n: versions.get(n, "") for n in py}, "python_version": versions["python"]}
+    if "r-base" in versions:
+        lock |= {"r": {n: versions.get("r-" + n, "") for n in r}, "r_version": versions["r-base"]}
+    (d / "lock.json").write_text(json.dumps(lock, indent=1))
+    return Env(d, lock)
 
 
 def environment(cache: Path, python: list = (), r: list = (), r_repos: str | None = None) -> Env:

@@ -30,6 +30,10 @@ uv run examples/qrdata/run.py --ids 0 1 --harness fake         # offline check o
 uv run examples/qrdata/run.py --n 10 --harness claude --bin DIR_WITH_CLAUDE
 ```
 
+The agent gets the environment declared in `examples/qrdata/pixi.toml` and pinned in `pixi.lock` (Python and R
+with common analysis packages). The first run builds it into `examples/qrdata/envs`, which is not in the repository.
+`--env OTHER.toml` uses another declaration; `--no-env` gives the agent only what the host has.
+
 Each batch writes `results.jsonl`: the key, the agent's answer, correct or not, the cost and the action counts. With
 the claude harness the room reaches `api.anthropic.com` only.
 

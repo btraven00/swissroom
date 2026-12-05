@@ -1,0 +1,19 @@
+# What the agent finds installed in the room. The built environment is not in the repository: the first run builds
+# it from this file and pixi.lock into examples/qrdata/envs/ (git-ignored).
+[workspace]
+name = "qrdata-room"
+channels = ["conda-forge"]
+platforms = ["linux-64"]
+
+[dependencies]
+python = "3.12.*"
+pandas = "*"
+numpy = "*"
+scipy = "*"
+statsmodels = "*"
+scikit-learn = "*"
+r-base = ">=4.4"
+r-dplyr = "*"
+r-tidyr = "*"
+r-readr = "*"
+r-broom = "*"
