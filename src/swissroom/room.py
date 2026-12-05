@@ -16,11 +16,14 @@ import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
 from swissroom import evidence
+from swissroom.classify import Classifier
+from swissroom.console import Console, net_label
 from swissroom.harness import Harness
 from swissroom.proxy import Proxy
 
@@ -111,6 +114,8 @@ class Room:
     net: object = None  # None | "host" | Net
     trace: bool = True  # strace execve/openat from outside -> trace.log
     banned: list = field(default_factory=list)  # leak-check words
+    show: str = "pretty"  # terminal output: "pretty" (events, status, viewer link), "raw" (the harness's own), "none"
+    browser: bool = True  # with "pretty" on a desktop terminal: start the viewer if needed and open the run's page
 
     def run(self, harness: Harness, turns: list, out: Path, meta: dict | None = None) -> Path:
         """Run the harness's turns in a fresh room; everything lands in out/. Returns out."""
@@ -152,7 +157,8 @@ class Room:
             cmd = ["strace", "-f", "-qq", "-s", "4096", "-e", "trace=execve,openat", "-e", "signal=none",
                    "-o", str(out / "trace.log"), *cmd]
 
-        m = {**(meta or {}), "harness": harness.name, "turns": turns, "net": repr(self.net),
+        m = {**(meta or {}), "harness": harness.name, "turns": turns, "net": net_label(self.net),
+             "ro": {inside: str(host) for inside, host in self.ro.items()},
              "files": {n: sha256(Path(s)) for n, s in self.files.items() if Path(s).is_file()},
              "started": datetime.now().astimezone().isoformat(timespec="seconds")}
         (out / "meta.json").write_text(json.dumps(m, indent=1, ensure_ascii=False))
@@ -160,16 +166,45 @@ class Room:
         # No --new-session in bwrap: TUIs need the controlling tty; it is script's private pty, so TIOCSTI
         # cannot reach the host.
         run = ["script", "-qfec", shlex.join(cmd), str(out / "session.log")]
+        classifier = Classifier(out)  # tags every action as it happens -> units.jsonl
+        console = Console(out, classifier) if self.show == "pretty" else None
+        if console:
+            console.banner(harness.name, self.net, len(turns), self.browser)
+
+        def go() -> int:
+            if self.show == "raw":  # the harness's own output, on this terminal
+                return subprocess.run(run, env={**os.environ, "SHELL": "/bin/sh"}).returncode
+            # stdin detached: script would otherwise put this terminal in raw mode and garble our lines
+            p = subprocess.Popen(run, env={**os.environ, "SHELL": "/bin/sh"}, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                while p.poll() is None:
+                    if console:
+                        console.poll()
+                        console.status()
+                    else:
+                        classifier.poll()
+                    time.sleep(0.15)
+            except BaseException:  # Ctrl-C: take the room down with us
+                p.kill()
+                raise
+            return p.returncode
+
         try:
             if isinstance(self.net, Net):
                 allow = "*" if self.net.allow == "*" else [*self.net.allow, *(f"127.0.0.1:{p}" for p in self.net.forward)]
                 with Proxy(sockdir / "proxy.sock", allow, out / "net.log"):
-                    code = subprocess.run(run, env={**os.environ, "SHELL": "/bin/sh"}).returncode
+                    code = go()
             else:
-                code = subprocess.run(run, env={**os.environ, "SHELL": "/bin/sh"}).returncode
+                code = go()
         finally:
             if sockdir:
                 shutil.rmtree(sockdir, ignore_errors=True)
+        if console:
+            console.poll()
+        summary = classifier.finish_run()  # the run is over once every action is classified -> summary.json
+        if console:
+            console.summary(code, summary)
         m |= {"exit": code, "finished": datetime.now().astimezone().isoformat(timespec="seconds")}
         (out / "meta.json").write_text(json.dumps(m, indent=1, ensure_ascii=False))
         for c in CACHES:

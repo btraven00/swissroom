@@ -11,6 +11,10 @@ way out).
   a unix socket that allowlists hosts and logs every connection. HTTPS is tunnelled, never decrypted.
   `Net(allow="*")` lets everything through and logs it.
 - **harness**: how to run each turn (Claude Code, opencode) and how to parse its event stream.
+- **classifier**: every action tagged as it happens (`units.jsonl`): programs, code snippets with language and
+  libraries, scripts written and run, ok / failed / suspect with a provisional failure category; `summary.json` with
+  languages, libraries and the versions actually loaded. Rules only: instant and repeatable.
+- **viewer**: `swissroom-watch` shows a run as a notebook in the browser, live. Runs open it by default.
 - **evidence**: `tools.json` per run (harness tool calls, shell commands, tokens and cost, programs run, installs,
   packages loaded, imports and calls in the agent's code) and `scripts/` (every script it used).
 - **tasks**: `extract` (bibliographic metadata prefilled from OpenAlex + a knowledge graph in

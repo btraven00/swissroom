@@ -171,3 +171,61 @@ def test_room_error_when_sandbox_fails(tmp_path):
     room = Room(ro={"/opt/x": tmp_path / "missing"})  # bwrap cannot bind a missing path: the sandbox fails
     with pytest.raises(RoomError):
         room.run(fake(tmp_path, "true"), ["go"], tmp_path / "run")
+
+
+def test_classify_shell_and_outcomes():
+    from swissroom.classify import analyse_shell, classify_output
+    a = analyse_shell("cd w && cat > /tmp/an.py <<'EOF'\nimport scanpy as sc\nsc.tl.leiden(a)\nEOF\n"
+                      "timeout 60 python3 /tmp/an.py 2>&1 | tail -3; Rscript -e 'library(DESeq2)' > out.txt")
+    assert a["wrote"] == ["/tmp/an.py"] and a["ran"] == ["/tmp/an.py"]
+    assert a["programs"] == ["cat", "python3", "tail", "Rscript"]  # no cd, no timeout, no redirections
+    written, inline = a["snippets"]
+    assert (written["how"], written["language"], written["libraries"]) == ("written", "python", ["scanpy"])
+    assert "scanpy.tl.leiden" in written["calls"]
+    assert (inline["how"], inline["language"], inline["libraries"]) == ("inline", "R", ["DESeq2"])
+    assert analyse_shell("echo 'ls' > run.sh; python3 - <<EOF\nimport json\nEOF")["wrote"] == ["run.sh"]
+
+    assert classify_output(False, "shell", "all good") == ("ok", None, None)
+    assert classify_output(True, "shell", "Traceback…\nModuleNotFoundError: No module named 'pandas'")[:2] == ("failed", "missing-package")
+    st, cat, sig = classify_output(False, "shell", "Error in coefnames(dds) : could not find function \"coefnames\"\nExecution halted")
+    assert (st, cat) == ("suspect", "wrong-api") and "coefnames" in sig  # exit 0 but an error in the output
+    assert classify_output(True, "shell", "Error in f(): boom\nExecution halted")[1:] == ("other", "Error in f(): boom")
+
+
+def test_classifier_units_scripts_and_versions(tmp_path):
+    from swissroom.classify import Classifier
+    run = tmp_path / "run"
+    sp = run / "work" / ".venv" / "lib" / "python3.12" / "site-packages"
+    (sp / "pandas").mkdir(parents=True)
+    (sp / "pandas-2.2.3.dist-info").mkdir()
+    (run / "meta.json").write_text(json.dumps({"turns": ["analyse it"]}))
+    ev = [{"type": "system", "subtype": "init", "model": "m", "claude_code_version": "1"},
+          {"type": "assistant", "message": {"id": "a", "content": [
+              {"type": "text", "text": "I will write a script."},
+              {"type": "tool_use", "id": "t1", "name": "Write", "input": {"file_path": "/home/user/work/go.py", "content": "import pandas as pd\nprint(1)\n"}},
+              {"type": "tool_use", "id": "t2", "name": "Bash", "input": {"command": "python3 go.py"}}]}},
+          {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "ok"},
+                                                   {"type": "tool_result", "tool_use_id": "t2", "is_error": True, "content": "KeyError: 'x'"}]}},
+          {"type": "result", "num_turns": 3, "total_cost_usd": 0.5, "duration_ms": 2000}]
+    (run / "session.log").write_text("Script started\n" + "\n".join(json.dumps(e) for e in ev) + "\nplain error line\n")
+    (run / "trace.log").write_text('1 openat(AT_FDCWD, "/home/user/work/.venv/lib/python3.12/site-packages/pandas/__init__.py", O_RDONLY) = 3\n')
+    k = Classifier(run)
+    units = k.poll()
+    assert [u["type"] for u in units] == ["prompt", "message", "action", "action", "result", "note"]
+    write, bash = units[2], units[3]
+    assert write["status"] == "ok" and write["wrote"] == ["/home/user/work/go.py"] and write["snippets"][0]["libraries"] == ["pandas"]
+    assert (bash["status"], bash["error"], bash["ran"]) == ("failed", "data-error", ["go.py"])
+    s = k.finish_run()
+    assert s["actions"] == {"total": 2, "ok": 1, "failed": 1, "suspect": 0, "running": 0, "errors": {"data-error": 1}}
+    assert s["scripts"] == [{"path": "/home/user/work/go.py", "language": "python", "lines": 3, "written_in": 3, "ran_in": [4]}]
+    assert s["libraries"][0] | {"where": ""} == {"name": "pandas", "language": "python", "uses": 1, "version": "2.2.3", "where": ""}
+    assert s["languages"]["python"]["version"] == "3.12" and s["cost_usd"] == 0.5
+    last = {json.loads(l)["id"]: json.loads(l) for l in (run / "units.jsonl").read_text().splitlines()}
+    assert last["t2"]["status"] == "failed" and len(last) == 6  # the file holds every unit, last line per id wins
+
+
+def test_classify_keeps_quoted_code_intact():
+    from swissroom.classify import analyse_shell
+    a = analyse_shell('cd w; python3 -c "\nimport csv\nif 3 > 2: print(\'a > b\')\n" 2>&1 | head -5\nls')
+    assert a["programs"] == ["python3", "head", "ls"]
+    assert a["snippets"][0]["code"] == "\nimport csv\nif 3 > 2: print('a > b')\n" and a["snippets"][0]["libraries"] == ["csv"]

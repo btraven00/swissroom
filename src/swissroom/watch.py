@@ -1,60 +1,21 @@
 """Watch runs live in a browser: swissroom-watch RUNS_DIR [--port 8765]
 
-Reads the run directories on the host (session.log, net.log, meta.json, work/); the room never sees it. Listens on
-127.0.0.1 by default (--host to change). New lines arrive by server-sent events, so a running agent shows up as it works.
+A run's page is a notebook: what the agent was given, then one cell per unit (prompt, message, action, result) as
+the classifier tags them, with a strip of the run's actions on top and a summary, the scripts, the network and the
+files beside it. Reads the run directories on the host (session.log, net.log, meta.json, work/); the room never
+sees it. Listens on 127.0.0.1 by default (--host to change). Updates arrive by server-sent events.
 """
 
 import argparse
 import html
 import json
-import re
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\][^\x07]*\x07|\r")
-
-PAGE = """<!doctype html><meta charset=utf-8><title>%s</title>
-<style>body{font:13px/1.4 ui-monospace,monospace;margin:0;display:grid;grid-template-columns:2fr 1fr;height:100vh}
-section{overflow:auto;padding:8px;border-right:1px solid #ccc}h3{margin:4px 0}pre{white-space:pre-wrap;margin:2px 0}
-.cmd{color:#05a}.out{color:#555}.txt{color:#000}.res{color:#070;font-weight:bold}.deny{color:#b00}.err{color:#b00}
-a{color:#05a}</style>
-<section id=s><h3><a href=/>runs</a> / %s</h3><div id=meta></div></section>
-<section><h3>network</h3><div id=n></div><h3>work/</h3><div id=w></div></section>
-<script>
-const run=%s, add=(id,cls,t)=>{const p=document.createElement('pre');p.className=cls;p.textContent=t;
- const el=document.getElementById(id);const end=el.scrollHeight-el.scrollTop-el.clientHeight<50;el.append(p);
- if(end)el.scrollTop=el.scrollHeight};
-function ev(e){ // Claude Code stream-json and opencode json; anything else as text
- if(e.type==='assistant')for(const b of e.message.content||[]){
-  if(b.type==='text')add('s','txt',b.text);
-  else if(b.type==='tool_use')add('s','cmd',(b.input.command?'$ '+b.input.command:b.name+' '+JSON.stringify(b.input)));}
- else if(e.type==='user')for(const b of (e.message.content||[]))if(b.type==='tool_result'){
-  const c=typeof b.content==='string'?b.content:(b.content||[]).map(x=>x.text||'').join('');
-  add('s',b.is_error?'err':'out',c.length>1500?c.slice(0,1500)+' …':c);}
- else if(e.type==='result')add('s','res','result: '+(e.result||'').slice(0,500)+'  ($'+(e.total_cost_usd||0).toFixed(2)+', '+e.num_turns+' turns)');
- else if(e.type==='text'&&e.part)add('s','txt',e.part.text);
- else if(e.type==='tool_use'&&e.part){const i=e.part.state?.input||{};add('s','cmd',i.command?'$ '+i.command:e.part.tool+' '+JSON.stringify(i));
-  const o=e.part.state?.output;if(o)add('s','out',o.length>1500?o.slice(0,1500)+' …':o);}}
-const es=new EventSource('/events?run='+encodeURIComponent(run));
-es.addEventListener('session',m=>{let e;try{e=JSON.parse(m.data)}catch{return add('s','out',m.data)}ev(e)});
-es.addEventListener('net',m=>{const x=JSON.parse(m.data);add('n',x.allowed?'out':'deny',
- (x.allowed?'':'DENIED ')+x.method+' '+x.host+':'+x.port+(x.down!=null?'  ↓'+x.down+'B':''))});
-es.addEventListener('meta',m=>{document.getElementById('meta').textContent=m.data});
-es.addEventListener('work',m=>{document.getElementById('w').innerHTML='';for(const f of JSON.parse(m.data))add('w','out',f)});
-</script>"""
-
-
-def runs_index(root: Path) -> str:
-    rows = []
-    for d in sorted((p for p in root.iterdir() if (p / "meta.json").exists()), key=lambda p: p.stat().st_mtime, reverse=True):
-        m = json.loads((d / "meta.json").read_text())
-        state = "running" if "exit" not in m else f"exit {m['exit']}"
-        rows.append(f"<li><a href='/run/{html.escape(d.name)}'>{html.escape(d.name)}</a> {html.escape(m.get('harness', ''))} "
-                    f"{html.escape(m.get('started', ''))} <b>{state}</b>")
-    return "<!doctype html><meta charset=utf-8><title>runs</title><body style='font:14px monospace'><h3>runs</h3><ul>" \
-           + "".join(rows) + "</ul><script>setTimeout(()=>location.reload(),5000)</script>"
+HERE = Path(__file__).parent
+MAX_FILE = 300_000
 
 
 class Tail:
@@ -74,10 +35,58 @@ class Tail:
         return full
 
 
+def meta_of(d: Path) -> dict:
+    try:
+        return json.loads((d / "meta.json").read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def state_of(m: dict) -> str:
+    return "running" if "exit" not in m else ("finished" if m["exit"] == 0 else f"room failed (exit {m['exit']})")
+
+
+def runs_index(root: Path) -> str:
+    rows = []
+    for d in sorted((p for p in root.iterdir() if (p / "meta.json").exists()), key=lambda p: p.stat().st_mtime, reverse=True):
+        m = meta_of(d)
+        st = state_of(m)
+        cls = "run" if st == "running" else ("ok" if st == "finished" else "bad")
+        rows.append(f"<tr><td><a href='/run/{html.escape(d.name)}'>{html.escape(d.name)}</a></td>"
+                    f"<td>{html.escape(str(m.get('harness', '')))}</td><td>{html.escape(str(m.get('started', '')))}</td>"
+                    f"<td class='{cls}'>{st}</td></tr>")
+    body = "".join(rows) or "<tr><td>No runs here yet. Start one and it shows up.</td></tr>"
+    return (f"<!doctype html><meta charset=utf-8><title>swissroom runs</title><link rel=stylesheet href=/watch.css>"
+            f"<main class=index><h1>Runs</h1><table>{body}</table></main>"
+            f"<script>setTimeout(()=>location.reload(),5000)</script>")
+
+
+PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
+<title>%s</title><link rel=stylesheet href=/watch.css>
+<header><a href=/>Runs</a><h1>%s</h1><span id=state></span></header>
+<nav id=strip aria-label="Actions in this run"></nav>
+<div class=layout>
+<main>
+ <section class=given><h2>Given</h2><div id=files></div><div id=prompts></div></section>
+ <div id=cells></div>
+</main>
+<aside>
+ <section><h2>Summary</h2><div id=summary><p class=quiet>Appears as the agent works.</p></div></section>
+ <section><h2>Scripts</h2><div id=scripts><p class=quiet>None written yet.</p></div></section>
+ <section><h2>Network</h2><div id=net><p class=quiet>No connections.</p></div></section>
+ <section><h2>Files in work/</h2><div id=work></div></section>
+</aside>
+</div>
+<dialog id=viewer><form method=dialog><strong id=vname></strong><button>Close</button></form><pre id=vcode></pre></dialog>
+<script>const RUN=%s;</script><script src=/watch.js></script>"""
+
+
 def handler(root: Path):
+    from swissroom.classify import Classifier, host_path  # here: classify imports nothing from watch
+
     class H(BaseHTTPRequestHandler):
-        def send(self, body: str, ctype="text/html; charset=utf-8", code=200):
-            b = body.encode()
+        def send(self, body, ctype="text/html; charset=utf-8", code=200):
+            b = body if isinstance(body, bytes) else body.encode()
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(b)))
@@ -90,41 +99,68 @@ def handler(root: Path):
 
         def do_GET(self):
             u = urlsplit(self.path)
+            q = parse_qs(u.query)
             if u.path == "/":
                 return self.send(runs_index(root))
+            if u.path in ("/watch.css", "/watch.js"):
+                ctype = "text/css" if u.path.endswith("css") else "text/javascript"
+                return self.send((HERE / u.path[1:]).read_bytes(), ctype + "; charset=utf-8")
             if u.path.startswith("/run/") and (d := self.run_dir(u.path[5:])):
                 return self.send(PAGE % (html.escape(d.name), html.escape(d.name), json.dumps(d.name)))
-            if u.path == "/events" and (d := self.run_dir(parse_qs(u.query).get("run", [""])[0])):
+            if u.path == "/events" and (d := self.run_dir(q.get("run", [""])[0])):
                 return self.events(d)
+            if u.path == "/file" and (d := self.run_dir(q.get("run", [""])[0])):
+                return self.file(d, q.get("path", [""])[0])
             self.send("not found", "text/plain", 404)
+
+        def file(self, d: Path, path: str):
+            """A text file of the run: a path inside the room (/home/user/work/x.py, /tmp/x.py) or relative to work/."""
+            f = (host_path(d, path, {}) if path.startswith("/") else d / "work" / path).resolve()
+            if not f.is_relative_to(d) or not f.is_file():  # only files inside this run's folder
+                return self.send("not found", "text/plain", 404)
+            data = f.read_bytes()[:MAX_FILE]
+            if b"\0" in data[:4096]:
+                return self.send("(binary file)", "text/plain; charset=utf-8")
+            self.send(data, "text/plain; charset=utf-8")
 
         def events(self, d: Path):
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
             self.send_header("Cache-Control", "no-cache")
             self.end_headers()
-            session, net, last_meta, last_work = Tail(d / "session.log"), Tail(d / "net.log"), None, None
+            k, net = Classifier(d, write=False), Tail(d / "net.log")
+            last = {"given": None, "work": None, "summary": None}
+            versions_done = False
+
+            def emit(kind: str, obj):
+                self.wfile.write(f"event: {kind}\ndata: {json.dumps(obj, ensure_ascii=False)}\n\n".encode())
+
+            def once(kind: str, obj):
+                if obj != last[kind]:
+                    last[kind] = obj
+                    emit(kind, obj)
+
             try:
                 while True:
-                    out = []
-                    for line in session.lines():
-                        line = ANSI.sub("", line).strip()
-                        if line:
-                            out.append(("session", line))
-                    out += [("net", l) for l in net.lines() if l.strip()]
-                    meta = (d / "meta.json").read_text() if (d / "meta.json").exists() else ""
-                    if meta != last_meta:
-                        m = json.loads(meta or "{}")
-                        out.append(("meta", f"{m.get('harness', '')} · started {m.get('started', '')} · "
-                                            + (f"exit {m['exit']}" if "exit" in m else "running")))
-                        last_meta = meta
+                    m = meta_of(d)
+                    finished = "exit" in m
+                    once("given", {"state": state_of(m), "harness": m.get("harness"), "started": m.get("started"),
+                                   "net": m.get("net"), "files": m.get("files", {}),
+                                   "turns": m.get("turns") or [t for t in (m.get("prompt"), m.get("followup")) if t]})
+                    units = k.poll()
+                    for u in units:
+                        emit("unit", u)
+                    for line in net.lines():
+                        if line.strip():
+                            self.wfile.write(f"event: net\ndata: {line}\n\n".encode())
+                    if units or (finished and not versions_done) or last["summary"] is None:
+                        # versions need the whole trace (tens of MB): once, when the run is over
+                        once("summary", k.summary(versions=finished))
+                        versions_done = finished
                     work = sorted(str(p.relative_to(d / "work")) for p in (d / "work").rglob("*")
-                                  if p.is_file() and ".pixi" not in p.parts)[:500] if (d / "work").exists() else []
-                    if work != last_work:
-                        out.append(("work", json.dumps(work)))
-                        last_work = work
-                    for kind, data in out:
-                        self.wfile.write(f"event: {kind}\ndata: {data}\n\n".encode())
+                                  if p.is_file() and not {".pixi", ".venv", "node_modules", ".git"} & set(p.parts))[:500] \
+                        if (d / "work").exists() else []
+                    once("work", work)
                     self.wfile.flush()
                     time.sleep(1)  # ponytail: polls each open run once a second; inotify if many viewers
             except (BrokenPipeError, ConnectionResetError):

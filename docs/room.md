@@ -1,7 +1,7 @@
 # The room
 
 ```python
-Room(files={}, ro={}, path=[], pass_env=[], net=None, trace=True, banned=[])
+Room(files={}, ro={}, path=[], pass_env=[], net=None, trace=True, banned=[], show="pretty", browser=True)
     .run(harness, turns, out, meta=None) -> Path
 ```
 
@@ -14,9 +14,42 @@ Room(files={}, ro={}, path=[], pass_env=[], net=None, trace=True, banned=[])
 | `net` | `None` (no network), `"host"`, or `Net(...)`, see [Network](network.md) |
 | `trace` | strace `execve`/`openat` from outside, into `trace.log` |
 | `banned` | words that must not appear in the room, see [leak check](#leak-check) |
+| `show` | what the terminal shows: `"pretty"` (below), `"raw"` (the harness's own output), `"none"` |
+| `browser` | with `"pretty"`: start the viewer if none serves the run, and open the run's page |
 
 `turns` is a list of messages. The first starts the conversation; each later one continues it, the way a person
 would reply. `out` must not exist yet. `meta` is merged into `meta.json`.
+
+## In the terminal
+
+```
+swissroom  claude-code · 1 turn · network allowlist: api.anthropic.com
+  run   runs/first
+  live  http://127.0.0.1:8765/run/first
+  ● claude-sonnet-5-5 · Claude Code · 2.1.334
+  ↗ api.anthropic.com
+  $ python3 -c "import pandas as pd; print(pd.read_csv('data.csv').describe())"
+    ✗ missing-package: ModuleNotFoundError: No module named 'pandas'
+  ⊘ denied pypi.org:443
+  $ cat > analyse.py <<'EOF' …
+    ✎ wrote analyse.py (python, 24 lines)
+  ✓ turn done · 16 steps · $0.17 · 108s
+✓ done in 1m48s · 15 actions: 13 ok, 2 failed (missing-package 2) · 1 script · $0.17 · 1 host · 1 denied
+  used      python 3.12  ·  csv, statistics
+```
+
+One line per unit: the agent's commands, its messages (dimmed), failed actions with their category (red; amber
+for suspect ones), scripts as they are written, denied connections, each new host, and each finished turn with its
+cost. The last lines sum up the actions, the languages and the libraries with their versions. A status line with the elapsed time, tool calls and cost
+updates while the agent works. Colours are used only on a terminal and are off with `NO_COLOR`.
+
+**The browser.** On a terminal in a desktop session, the run's page opens in your browser. If no viewer serves the
+run yet, one is started in the background on the runs folder. It keeps running after the run, so the page stays
+readable; the banner prints its pid, and `kill PID` stops it. Its port is remembered in `.swissroom-watch.json` in
+the runs folder, so later runs reuse it. Only the first run of a process opens a page, so a loop over many runs does
+not open many tabs. Nothing is started or opened with `browser=False`, without a terminal (tests, CI, pipes), or
+without a graphical session (plain SSH): then `live` is the link to a viewer that already serves the run, or the
+command to start one.
 
 ## Inside
 
@@ -36,7 +69,8 @@ not passed in.
 ## Outside
 
 Written by the host, out of the agent's reach: `session.log` (the harness's output through a private pty, so
-terminal UIs work), `trace.log`, `net.log`, `meta.json`, then `tools.json` and `scripts/` after the run.
+terminal UIs work), `trace.log`, `net.log`, `meta.json`, `units.jsonl` (as the agent works), then `summary.json`,
+`tools.json` and `scripts/` after the run. See [Evidence](evidence.md).
 
 ## Errors
 

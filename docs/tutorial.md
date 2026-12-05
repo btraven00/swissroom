@@ -31,7 +31,8 @@ uv run examples/iris/run.py --variant confounded \
     --harness claude --bin DIR_WITH_CLAUDE --model claude-sonnet-5-5
 ```
 
-Follow it live in another terminal:
+The run's page opens in your browser, served by a viewer started in the background. Pass `--no-browser` to keep
+it closed, and start the viewer yourself when you want it:
 
 ```bash
 swissroom-watch examples/iris/runs     # http://127.0.0.1:8765/
@@ -49,7 +50,9 @@ examples/iris/runs/confounded_claude-code_20261205T140329/
   trace.log        strace: every program run and file opened
   net.log          every connection: host, allowed or denied, bytes
   meta.json        harness, turns, file hashes, start, end, exit
-  tools.json       what the agent used (see Evidence)
+  units.jsonl      every prompt, message and action, tagged (see Evidence)
+  summary.json     actions ok and failed, languages, libraries with versions, scripts
+  tools.json       what the agent used, from the trace and its code
   scripts/         every script and shell command, in order
   answer_check.json  schema validation
   score.json       truth, answer, verdict

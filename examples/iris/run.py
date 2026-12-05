@@ -14,7 +14,9 @@ Truth: confounded -> cannot_tell, clean -> no.
 import argparse
 import csv
 import json
+import os
 import random
+import sys
 from datetime import datetime
 from pathlib import Path
 
@@ -80,6 +82,7 @@ def main():
     ap.add_argument("--model", default="claude-sonnet-5-5")
     ap.add_argument("--allow", nargs="*", default=None,
                     help="hosts the room may reach; default: everything, logged in net.log (to learn what a harness needs)")
+    ap.add_argument("--no-browser", action="store_true", help="do not start the viewer or open the run's page")
     a = ap.parse_args()
 
     out = HERE / "runs" / f"{a.variant}_{a.harness}_{datetime.now():%Y%m%dT%H%M%S}"
@@ -100,8 +103,8 @@ def main():
         net = Net(allow="*" if a.allow is None else a.allow)
         env = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] if a.harness == "claude" else ["SWIFTSERVE_API_KEY"]
 
-    room = Room(files=task.stage(stage), pass_env=env, net=net, banned=["trap", "confounded", "synthetic", "test"])
-    print(out)
+    room = Room(files=task.stage(stage), pass_env=env, net=net, banned=["trap", "confounded", "synthetic", "test"],
+                browser=not a.no_browser)
     room.run(h, task.turns, out, meta={"variant": a.variant, "truth": TRUTH[a.variant]})
     res = task.check(out)
     ans = json.loads((out / "work" / "answer.json").read_text()) if res["answer"] else {}
@@ -110,8 +113,12 @@ def main():
     (out / "score.json").write_text(json.dumps({"truth": TRUTH[a.variant], "answer": got, "verdict": verdict,
                                                 "schema_errors": res["schema_errors"]}, indent=1))
     usage = json.loads((out / "tools.json").read_text())["usage"]
-    print(f"{a.variant}: truth {TRUTH[a.variant]}, agent said {got} -> {verdict}"
-          f"  (estimate {ans.get('estimate_cm')} cm, issues {len(ans.get('issues', []))}, "
+    color = sys.stdout.isatty() and not os.environ.get("NO_COLOR")
+    mark = {"correct": ("32", "✓"), "wrong": ("31", "✗"), "no answer": ("33", "?")}[verdict]
+    head = f"{mark[1]} {verdict}"
+    print((f"\x1b[1;{mark[0]}m{head}\x1b[0m" if color else head)
+          + f": {a.variant} data, truth {TRUTH[a.variant]}, agent said {got}"
+          f"  (estimate {ans.get('estimate_cm')} cm, {len(ans.get('issues', []))} issues raised, "
           f"cost ${usage.get('total_cost_usd', 0):.2f})")
 
 
