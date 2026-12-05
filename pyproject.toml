@@ -1,0 +1,33 @@
+[project]
+name = "swissroom"
+version = "0.1.0"
+description = "Run coding agents in a sealed bubblewrap room and keep the evidence of what they did"
+readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+dependencies = ["jsonschema>=4.18"]
+keywords = ["agents", "sandbox", "bubblewrap", "evaluation", "llm"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Security",
+]
+
+[project.scripts]
+swissroom-watch = "swissroom.watch:main"
+swissroom-evidence = "swissroom.evidence:main"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+docs = ["zensical==0.1.5"]
+
+[build-system]
+requires = ["uv_build>=0.9.7,<0.10"]
+build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

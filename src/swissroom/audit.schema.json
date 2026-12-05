@@ -1,0 +1,55 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$comment": "Draft. Moves to glassbead once it has settled over a few real papers.",
+ "type": "object",
+ "additionalProperties": false,
+ "required": ["verdicts", "findings"],
+ "$defs": {
+  "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+  "evidence": {
+   "type": "object",
+   "additionalProperties": false,
+   "required": ["source", "quote"],
+   "properties": {
+    "source": {"type": "string", "enum": ["pdf", "code", "data", "link"]},
+    "page": {"type": "integer", "description": "1-based PDF page (source pdf)"},
+    "ref": {"type": "string", "description": "path:Lstart-Lend in the pack (code), file and column (data), or URL (link)"},
+    "quote": {"type": "string", "description": "verbatim from the source"}
+   }
+  }
+ },
+ "properties": {
+  "verdicts": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["claim", "verdict", "confidence", "reasoning", "evidence"],
+    "properties": {
+     "claim": {"type": "string", "description": "JSON path in extract.json, or a short verbatim quote of the claim"},
+     "verdict": {"type": "string", "enum": ["supported", "partial", "unsupported", "unverifiable"]},
+     "confidence": {"$ref": "#/$defs/confidence"},
+     "reasoning": {"type": "string"},
+     "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}}
+    }
+   }
+  },
+  "findings": {
+   "type": "array",
+   "items": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["kind", "claim", "problem", "severity", "confidence", "explicitness", "evidence"],
+    "properties": {
+     "kind": {"type": "string", "enum": ["concordance", "premise", "logic", "analysis", "reproducibility"]},
+     "claim": {"type": "string", "description": "the claim it bears on, as in verdicts"},
+     "problem": {"type": "string"},
+     "severity": {"type": "string", "enum": ["blocking", "major", "minor"]},
+     "confidence": {"$ref": "#/$defs/confidence"},
+     "explicitness": {"type": "string", "enum": ["explicit", "inferred"]},
+     "evidence": {"type": "array", "items": {"$ref": "#/$defs/evidence"}}
+    }
+   }
+  }
+ }
+}
