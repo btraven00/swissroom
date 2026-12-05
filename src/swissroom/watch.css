@@ -16,6 +16,7 @@ pre { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
 .quiet { color: var(--quiet); margin: 0; }
 :focus-visible { outline: 2px solid var(--blue); outline-offset: 2px; }
 
+header .repo { margin-left: auto; color: var(--ink); align-self: center; line-height: 0; }
 .brand { font-weight: 700; color: var(--ink); text-decoration: none; letter-spacing: -0.01em; }
 header { display: flex; align-items: baseline; gap: 16px; padding: 8px 16px 4px; }
 #state { font-weight: 700; }

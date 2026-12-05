@@ -70,13 +70,19 @@ def runs_index(root: Path) -> str:
                     f"<td class='{cls}'>{st}</td></tr>")
     body = "".join(rows) or "<tr><td>No runs here yet. Start one and it shows up.</td></tr>"
     return (f"<!doctype html><meta charset=utf-8><title>swissroom runs</title><link rel=stylesheet href=/watch.css>"
-            f"<header><a class=brand href=/>swissroom</a></header><main class=index><h1>Runs</h1><table>{body}</table></main>"
+            f"<header><a class=brand href=/>swissroom</a>{REPO}</header><main class=index><h1>Runs</h1><table>{body}</table></main>"
             f"<script>setTimeout(()=>location.reload(),5000)</script>")
 
 
+# GitHub's mark, in the page's ink colour; the label is what a screen reader says and what shows on hover
+REPO = ('<a class=repo href=https://github.com/btraven00/swissroom target=_blank rel=noopener '
+        'aria-label="GitHub repo for swissroom" title="GitHub repo for swissroom">'
+        '<svg viewBox="0 0 16 16" width=20 height=20 fill=currentColor role=img aria-hidden=true>'
+        '<path fill-rule=evenodd d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></a>')
+
 PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>%s</title><link rel=stylesheet href=/watch.css>
-<header><a class=brand href=/>swissroom</a><a href=/>Runs</a><h1>%s</h1><span id=state></span></header>
+<header><a class=brand href=/>swissroom</a><a href=/>Runs</a><h1>%s</h1><span id=state></span>{REPO}</header>
 <nav id=strip aria-label="Actions in this run"></nav>
 <div class=layout>
 <main>
@@ -92,7 +98,7 @@ PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=
 </aside>
 </div>
 <dialog id=viewer><form method=dialog><strong id=vname></strong><button>Close</button></form><pre id=vcode></pre></dialog>
-<script>const RUN=%s;</script><script src=/watch.js></script>"""
+<script>const RUN=%s;</script><script src=/watch.js></script>""".replace("{REPO}", REPO)
 
 
 def handler(root: Path, local_only: bool = True):
