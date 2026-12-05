@@ -60,6 +60,7 @@ Each action carries:
 | `wrote`, `ran` | files it wrote (a Write call, `cat > x.py <<EOF`, `> run.sh`) and scripts it ran |
 | `status` | `running`, `ok`, `failed` (the tool reported an error), or `suspect` |
 | `error`, `signal` | for failed and suspect actions: a category, and the output line that decided it |
+| `rule` | the pattern that matched, so each tag can be traced to its rule; empty for `other` |
 
 **Suspect** means the command exited 0 but its output shows an error: a traceback hidden behind `2>&1 | tail`, or
 `|| true`. Agents do this often, and the harness reports those calls as successful.
@@ -81,6 +82,7 @@ the last action is classified.
 | `libraries` | each library the agent's code imports: language, uses, the **version actually loaded** and from where |
 | `scripts` | each script: language, lines, the action that wrote it, the actions that ran it |
 | `harness`, `cost_usd` | harness name, version, model; total cost |
+| `classifier` | what produced the tags: `kind` (rules), `taxonomy`, the swissroom version, `rules_sha256` (hash of the rules file) and when the run was classified |
 
 Versions come from the trace, not from asking the agent: the trace shows which package folders were opened, and
 each folder's metadata (`*.dist-info`, R's `DESCRIPTION`) gives the version. A library the code imports but that

@@ -73,6 +73,90 @@ def build(host_dir: Path, at: str, cmd: list, path: str = "/usr/bin", ro: dict |
     subprocess.run(["bwrap", *a, "--", *cmd], check=True)
 
 
+ENV_AT = "/opt/env"  # where a pre-built environment sits inside the room
+
+
+@dataclass
+class Env:
+    dir: Path  # on the host; mounted read-only at ENV_AT
+    lock: dict  # what was asked for and the exact versions installed
+
+    @property
+    def path(self) -> list:
+        return [f"{ENV_AT}/py/bin"] if "python" in self.lock else []
+
+    @property
+    def env(self) -> dict:
+        return {"R_LIBS": f"{ENV_AT}/R"} if "r" in self.lock else {}
+
+    def describe(self) -> str:
+        """One paragraph for the prompt: what is installed."""
+        ask = self.lock["spec"]
+        parts = []
+        for lang, key in (("Python", "python"), ("R", "r")):
+            if key in self.lock:
+                got = {re.sub(r"[-_.]+", "-", n).lower(): v for n, v in self.lock[key].items()}  # pip writes scikit_learn or scikit-learn
+                have = ", ".join(f"{n} {got.get(re.sub(r'[-_.]+', '-', n).lower(), '')}".strip() for n in ask[key])
+                parts.append(f"{lang} {self.lock[key + '_version']} with {have}")
+        return "Installed and ready to use: " + "; ".join(parts) + ". Nothing else can be installed."
+
+
+def r_repository() -> str:
+    """Posit Package Manager serves pre-compiled packages for these Linux releases (minutes become seconds);
+    elsewhere CRAN, compiled from source."""
+    try:
+        rel = dict(l.strip().split("=", 1) for l in Path("/etc/os-release").read_text().splitlines() if "=" in l)
+    except OSError:
+        rel = {}
+    code = rel.get("UBUNTU_CODENAME") or rel.get("VERSION_CODENAME", "")
+    if code.strip('"') in ("jammy", "noble", "bookworm"):
+        return f"https://packagemanager.posit.co/cran/__linux__/{code.strip(chr(34))}/latest"
+    return "https://cloud.r-project.org"
+
+
+def environment(cache: Path, python: list = (), r: list = (), r_repos: str | None = None) -> Env:
+    """A Python venv and/or an R library with these packages, built once per distinct request under cache/ and
+    reused. Built inside bubblewrap at the path rooms mount it at, so its absolute paths hold. Uses the host's
+    /usr/bin/python3 and Rscript, and needs uv for Python. Building needs the network; rooms using it do not.
+    r_repos: the R package repository; default r_repository()."""
+    r_repos = (r_repos or r_repository()) if r else None
+    spec = {"python": list(python), "r": list(r), "r_repos": r_repos}
+    d = Path(cache).resolve() / hashlib.sha256(json.dumps(spec, sort_keys=True).encode()).hexdigest()[:12]
+    if (d / "lock.json").exists():
+        return Env(d, json.loads((d / "lock.json").read_text()))
+    shutil.rmtree(d, ignore_errors=True)  # a build that stopped half-way
+    d.mkdir(parents=True)
+    lock = {"spec": spec, "built": datetime.now().astimezone().isoformat(timespec="seconds")}
+    if python:
+        uv = shutil.which("uv")
+        if not uv:
+            raise RoomError("building a Python environment needs uv on the host")
+        py = f"{ENV_AT}/py/bin/python"
+        build(d, ENV_AT, ["sh", "-c", f"/opt/uv venv -q --python /usr/bin/python3 {ENV_AT}/py && "
+                          f"/opt/uv pip install -q --python {py} {shlex.join(python)} && "
+                          f"/opt/uv pip freeze --python {py} > {ENV_AT}/python.lock && "
+                          f"{py} -c 'import platform; print(platform.python_version())' > {ENV_AT}/python.version"],
+              ro={"/opt/uv": Path(uv).resolve()})
+        lock["python"] = dict(l.split("==", 1) for l in (d / "python.lock").read_text().split() if "==" in l)
+        lock["python_version"] = (d / "python.version").read_text().strip()
+    if r:
+        names = ", ".join(json.dumps(p) for p in r)
+        # install.packages only warns when a package fails: check, and stop if any is missing
+        code = (f'lib <- "{ENV_AT}/R"; dir.create(lib); want <- c({names}); '
+                'options(HTTPUserAgent = sprintf("R/%s R (%s)", getRversion(), paste(getRversion(), '
+                'R.version$platform, R.version$arch, R.version$os))); '  # lets binary repositories serve binaries
+                f'install.packages(want, lib = lib, repos = {json.dumps(r_repos)}, Ncpus = parallel::detectCores()); '
+                'ip <- installed.packages(lib.loc = lib)[, "Version", drop = TRUE]; names(ip) <- rownames(installed.packages(lib.loc = lib)); '
+                'if (!all(want %in% names(ip))) stop("not installed: ", paste(setdiff(want, names(ip)), collapse = ", ")); '
+                f'writeLines(paste(names(ip), ip), "{ENV_AT}/R.lock"); '
+                f'writeLines(as.character(getRversion()), "{ENV_AT}/R.version")')
+        build(d, ENV_AT, ["Rscript", "-e", code])
+        lock["r"] = dict(l.split(" ", 1) for l in (d / "R.lock").read_text().splitlines())
+        lock["r_version"] = (d / "R.version").read_text().strip()
+    (d / "lock.json").write_text(json.dumps(lock, indent=1))
+    return Env(d, lock)
+
+
 def leak_check(work: Path, texts: list, words: list):
     """Raise LeakError if a word occurs in a file under work, in the text of a PDF there, or in texts.
     ASCII words match whole words, case-insensitive (so a gene symbol like TRAPPC1 passes "trap"); others match
@@ -110,6 +194,8 @@ class Room:
     files: dict = field(default_factory=dict)  # name in the workdir -> host file or dir (copied in)
     ro: dict = field(default_factory=dict)  # path inside -> host path, bound read-only
     path: list = field(default_factory=list)  # dirs put first on PATH
+    env: dict = field(default_factory=dict)  # variables set inside (not secrets: they are recorded)
+    environment: Env | None = None  # pre-built packages, from environment(): mounted read-only, recorded in meta
     pass_env: list = field(default_factory=list)  # host variables copied in (API keys)
     net: object = None  # None | "host" | Net
     trace: bool = True  # strace execve/openat from outside -> trace.log
@@ -119,6 +205,8 @@ class Room:
 
     def run(self, harness: Harness, turns: list, out: Path, meta: dict | None = None) -> Path:
         """Run the harness's turns in a fresh room; everything lands in out/. Returns out."""
+        if self.pass_env and not any(os.environ.get(v) for v in self.pass_env):  # before anything is created
+            raise RoomError(f"no credential to pass in: set one of {', '.join(self.pass_env)} in this shell")
         out = Path(out)
         work = out / "work"
         for d in (work, out / "home", out / "tmp"):  # home and tmp persist, so scripts written there are kept
@@ -129,11 +217,13 @@ class Room:
             leak_check(work, turns, self.banned)
         (out / "runner.sh").write_text(harness.script(len(turns)))
 
-        env = {"HOME": "/home/user", "LANG": "C.UTF-8",
-               "PATH": ":".join([*self.path, "/opt/harness", "/usr/bin"])}
+        e = self.environment
+        ro = {**self.ro, **({ENV_AT: e.dir} if e else {})}
+        env = {"HOME": "/home/user", "LANG": "C.UTF-8", **self.env, **(e.env if e else {}),
+               "PATH": ":".join([*self.path, *(e.path if e else []), "/opt/harness", "/usr/bin"])}
         env |= {f"TURN_{i}": t for i, t in enumerate(turns, 1)}
         env |= {v: os.environ[v] for v in self.pass_env if os.environ.get(v)}
-        binds = {"/opt/harness": harness.bin, "/opt/swissroom/runner.sh": out / "runner.sh", **self.ro}
+        binds = {"/opt/harness": harness.bin, "/opt/swissroom/runner.sh": out / "runner.sh", **ro}
         start = "sh /opt/swissroom/runner.sh"
         sockdir = None
         if isinstance(self.net, Net):
@@ -158,7 +248,8 @@ class Room:
                    "-o", str(out / "trace.log"), *cmd]
 
         m = {**(meta or {}), "harness": harness.name, "turns": turns, "net": net_label(self.net),
-             "ro": {inside: str(host) for inside, host in self.ro.items()},
+             "ro": {inside: str(host) for inside, host in ro.items()}, "env": self.env,
+             **({"environment": e.lock} if e else {}),
              "files": {n: sha256(Path(s)) for n, s in self.files.items() if Path(s).is_file()},
              "started": datetime.now().astimezone().isoformat(timespec="seconds")}
         (out / "meta.json").write_text(json.dumps(m, indent=1, ensure_ascii=False))

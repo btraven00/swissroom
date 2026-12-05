@@ -160,7 +160,7 @@ def handler(root: Path):
                     state = state_of(m, d)
                     finished = state != "running"
                     once("given", {"state": state, "harness": m.get("harness"), "started": m.get("started"),
-                                   "net": m.get("net"), "files": m.get("files", {}),
+                                   "net": m.get("net"), "files": m.get("files", {}), "environment": m.get("environment"),
                                    "turns": m.get("turns") or [t for t in (m.get("prompt"), m.get("followup")) if t]})
                     units = k.poll()
                     for u in units:

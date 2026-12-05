@@ -187,11 +187,11 @@ def test_classify_shell_and_outcomes():
     assert (inline["how"], inline["language"], inline["libraries"]) == ("inline", "R", ["DESeq2"])
     assert analyse_shell("echo 'ls' > run.sh; python3 - <<EOF\nimport json\nEOF")["wrote"] == ["run.sh"]
 
-    assert classify_output(False, "shell", "all good") == ("ok", None, None)
+    assert classify_output(False, "shell", "all good") == ("ok", None, None, None)
     assert classify_output(True, "shell", "Traceback…\nModuleNotFoundError: No module named 'pandas'")[:2] == ("failed", "missing-package")
-    st, cat, sig = classify_output(False, "shell", "Error in coefnames(dds) : could not find function \"coefnames\"\nExecution halted")
-    assert (st, cat) == ("suspect", "wrong-api") and "coefnames" in sig  # exit 0 but an error in the output
-    assert classify_output(True, "shell", "Error in f(): boom\nExecution halted")[1:] == ("other", "Error in f(): boom")
+    st, cat, sig, rule = classify_output(False, "shell", "Error in coefnames(dds) : could not find function \"coefnames\"\nExecution halted")
+    assert (st, cat) == ("suspect", "wrong-api") and "coefnames" in sig and "could not find function" in rule  # exit 0 but an error in the output
+    assert classify_output(True, "shell", "Error in f(): boom\nExecution halted")[1:] == ("other", "Error in f(): boom", None)
 
 
 def test_classifier_units_scripts_and_versions(tmp_path):
@@ -241,3 +241,41 @@ def test_viewer_state(tmp_path):
     old = time.time() - STALLED - 120
     os.utime(tmp_path / "session.log", (old, old))
     assert state_of({}, tmp_path).startswith("stalled")  # killed before it could record an exit
+
+
+def test_qrdata_scoring():
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("qrdata_run", Path(__file__).parent.parent / "examples/qrdata/run.py")
+    qr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(qr)
+    num = lambda gold: {"answer": gold, "meta_data": {"question_type": "numerical"}}
+    mc = lambda gold: {"answer": gold, "meta_data": {"question_type": "multiple_choice"}}
+    assert qr.score(num("0.20"), "0.2") and qr.score(num("0.20"), "about 0.205") and not qr.score(num("0.20"), "0.25")
+    assert qr.score(num("5.36%"), "0.0536") and qr.score(num("5.36%"), "5.4%") and not qr.score(num("5.36%"), "5.36")
+    assert qr.score(num("-2.5"), "-2.52") and not qr.score(num("30"), "none") and not qr.score(num("30"), None)
+    assert qr.score(mc("C"), "c") and qr.score(mc("treatment group"), "Treatment group.") and not qr.score(mc("C"), "B")
+
+
+def test_environment(tmp_path):
+    """A pre-built environment: built once, mounted read-only, recorded, and its versions found from the trace."""
+    import shutil
+    import urllib.request
+    from swissroom import environment
+    try:
+        urllib.request.urlopen("https://pypi.org/simple/six/", timeout=5)
+    except OSError:
+        pytest.skip("building needs PyPI")
+    if not shutil.which("uv"):
+        pytest.skip("building needs uv")
+    env = environment(tmp_path / "envs", python=["six"])
+    assert environment(tmp_path / "envs", python=["six"]).dir == env.dir  # reused, not rebuilt
+    v = env.lock["python"]["six"]
+    assert f"six {v}" in env.describe()
+    sh = "python3 -c 'import six; print(six.__version__)'; touch /opt/env/x || echo read-only"
+    out = Room(environment=env).run(fake(tmp_path, sh), ["go"], tmp_path / "run")
+    report = (out / "work" / "report.md").read_text()
+    assert v in report and "read-only" in report
+    assert json.loads((out / "meta.json").read_text())["environment"]["python"]["six"] == v
+    summary = json.loads((out / "summary.json").read_text())
+    assert [l for l in summary["libraries"] if l["name"] == "six"][0]["version"] == v
+    assert summary["classifier"]["taxonomy"] and len(summary["classifier"]["rules_sha256"]) == 64

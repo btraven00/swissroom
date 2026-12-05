@@ -97,3 +97,25 @@ build("toolchain", "/opt/toolchain", ["/opt/pixi/bin/pixi", "install"],
 `build` runs a command in the same kind of sandbox, with the host network and `toolchain/` writable at
 `/opt/toolchain`: the path rooms will mount it at, so absolute prefixes in the environment match. Then mount it
 read-only with `Room(ro={"/opt/toolchain": "toolchain"}, path=["/opt/toolchain/.pixi/envs/default/bin"])`.
+
+## A pre-built environment
+
+By default the agent finds only what the host has in `/usr`, and often spends its first steps discovering that
+pandas is missing. `environment()` builds a Python venv and an R library once and mounts them read-only:
+
+```python
+from swissroom import Room, environment
+
+env = environment("envs", python=["pandas", "scipy", "statsmodels"], r=["dplyr", "broom"])
+room = Room(files=..., environment=env)
+prompt = question + "\n" + env.describe()   # "Installed and ready to use: Python 3.12.3 with pandas 2.3.1, ..."
+```
+
+- Built once per distinct list of packages under the given folder, then reused. Building needs the network; the
+  rooms that use it do not.
+- It uses the host's `/usr/bin/python3` and `Rscript`, and needs `uv` for Python. R packages come pre-compiled
+  from Posit Package Manager on Ubuntu jammy and noble and Debian bookworm, and are compiled from CRAN sources
+  elsewhere (slow); `r_repos=` overrides.
+- The exact versions installed are in `lock.json` in the environment's folder and are copied into each run's
+  `meta.json` under `environment`. `summary.json` still reports what was actually loaded, from the trace.
+- Inside the room it is at `/opt/env`, read-only: the agent cannot change it.

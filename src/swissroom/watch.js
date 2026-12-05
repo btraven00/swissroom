@@ -19,8 +19,14 @@ async function openFile(path, fallback) {
   $('viewer').showModal();
   try {
     const r = await fetch(`/file?run=${encodeURIComponent(RUN)}&path=${encodeURIComponent(path)}`);
-    $('vcode').textContent = r.ok ? await r.text() : (fallback ?? 'This file is no longer in the run folder.');
+    $('vcode').textContent = r.ok ? pretty(path, await r.text()) : (fallback ?? 'This file is no longer in the run folder.');
   } catch { $('vcode').textContent = fallback ?? 'Could not read the file.'; }
+}
+
+// JSON files are shown indented; anything that does not parse is shown as it is
+function pretty(path, text) {
+  if (!/\.json$/i.test(path)) return text;
+  try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
 }
 
 function block(parent, cls, text, summary, open) {
@@ -121,6 +127,21 @@ function given(g) {
   (g.turns || []).forEach((t, i) => {
     dl.append(el('dt', null, g.turns.length > 1 ? `Prompt ${i + 1}` : 'Prompt'), el('dd', 'prompt', t));
   });
+  const env = g.environment;
+  if (env) {
+    const norm = n => n.toLowerCase().replace(/[-_.]+/g, '-');
+    const dd = el('dd');
+    for (const [lang, key] of [['Python', 'python'], ['R', 'r']]) {
+      if (!env[key]) continue;
+      const got = Object.fromEntries(Object.entries(env[key]).map(([n, v]) => [norm(n), v]));
+      const asked = env.spec[key].map(n => `${n} ${got[norm(n)] || ''}`.trim()).join(', ');
+      const row = el('div');
+      row.append(document.createTextNode(`${lang} ${env[key + '_version']} with `), el('span', 'mono', asked),
+        el('span', 'hash', `${Object.keys(env[key]).length} packages in all, read-only`));
+      dd.append(row);
+    }
+    dl.append(el('dt', null, 'Installed'), dd);
+  }
   dl.append(el('dt', null, 'Harness'), el('dd', null, `${g.harness || '?'}, network ${g.net || 'none'}, started ${g.started || '?'}`));
   $('files').replaceChildren(dl);
 }

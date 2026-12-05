@@ -16,11 +16,14 @@ of failures exists. summary.json adds tools, programs, languages, libraries with
   swissroom-classify runs/*      # rebuild units.jsonl and summary.json; one TSV row per run
 """
 
+import hashlib
 import json
 import re
 import shlex
 import sys
 from collections import Counter
+from datetime import datetime
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 from swissroom import evidence
@@ -154,18 +157,28 @@ def analyse_shell(cmd: str) -> dict:
     return {"programs": programs, "snippets": snippets, "wrote": list(dict.fromkeys(wrote)), "ran": ran}
 
 
+def provenance() -> dict:
+    """What produced the tags: needed to compare runs classified at different times."""
+    try:
+        v = version("swissroom")
+    except PackageNotFoundError:
+        v = None
+    return {"kind": "rules", "taxonomy": TAXONOMY, "swissroom": v,
+            "rules_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest()}  # this file: rules and parsing
+
+
 def classify_output(failed: bool, kind: str, output: str):
-    """-> (status, error category or None, the line that decided it or None)"""
+    """-> (status, error category or None, the line that decided it or None, the rule's pattern or None)"""
     if not failed and not (kind == "shell" and SUSPECT.search(output)):
-        return "ok", None, None
+        return "ok", None, None, None
     for cat, pat in RULES:
         if m := pat.search(output):
             start = output.rfind("\n", 0, m.start()) + 1
             end = output.find("\n", m.end())
-            return ("failed" if failed else "suspect"), cat, output[start: end if end != -1 else None].strip()[:300]
+            return ("failed" if failed else "suspect"), cat, output[start: end if end != -1 else None].strip()[:300], pat.pattern
     lines = output.strip().splitlines() or [""]
     signal = next((l for l in lines if re.search(r"\b[Ee]rror\b|Traceback", l)), lines[-1])  # the error line, not "Execution halted"
-    return ("failed" if failed else "suspect"), "other", signal.strip()[:300]
+    return ("failed" if failed else "suspect"), "other", signal.strip()[:300], None
 
 
 def text_of(content) -> str:
@@ -297,11 +310,11 @@ class Classifier:
 
     def finish(self, id_: str, failed: bool, output: str) -> dict:
         u = self.units[id_]
-        status, error, signal = classify_output(failed, u.get("kind"), output)
+        status, error, signal, rule = classify_output(failed, u.get("kind"), output)
         lines = output.count("\n") + 1 if output else 0
         if len(output) > MAX_OUT:  # keep the start and the end: errors are at the end
             output = output[: MAX_OUT // 3] + f"\n… ({lines} lines) …\n" + output[-2 * MAX_OUT // 3:]
-        return self.unit("action", id_, status=status, error=error, signal=signal, output=output, output_lines=lines)
+        return self.unit("action", id_, status=status, error=error, signal=signal, rule=rule, output=output, output_lines=lines)
 
     # ---- summary ----
 
@@ -338,7 +351,7 @@ class Classifier:
                 L.update(v)
         by = Counter(u["status"] for u in actions)
         return {
-            "taxonomy": TAXONOMY, "harness": self.harness, "cost_usd": round(self.cost, 4),
+            "taxonomy": TAXONOMY, "classifier": provenance(), "harness": self.harness, "cost_usd": round(self.cost, 4),
             "actions": {"total": len(actions), **{k: by.get(k, 0) for k in ("ok", "failed", "suspect", "running")},
                         "errors": dict(Counter(u["error"] for u in actions if u.get("error")).most_common())},
             "tools": dict(Counter(u["tool"] for u in actions).most_common()),
@@ -351,6 +364,7 @@ class Classifier:
     def finish_run(self) -> dict:
         self.poll()
         s = self.summary()
+        s["classifier"]["classified"] = datetime.now().astimezone().isoformat(timespec="seconds")
         if self.write:
             (self.run / "summary.json").write_text(json.dumps(s, indent=1, ensure_ascii=False))
         return s

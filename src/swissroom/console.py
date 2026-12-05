@@ -177,15 +177,20 @@ def viewer_url(out: Path):
     return None
 
 
+def free_port() -> int:
+    """The default viewer port, or any free one when something else already listens there."""
+    with socket.socket() as s:
+        if s.connect_ex(("127.0.0.1", WATCH_PORT)) != 0:
+            return WATCH_PORT
+    with socket.socket() as f:
+        f.bind(("127.0.0.1", 0))
+        return f.getsockname()[1]
+
+
 def start_viewer(out: Path):
     """Start swissroom-watch on the run's parent folder, detached, so it outlives this process, and remember
     it in the runs folder. Returns (url of the run's page, pid), or (None, None) if it did not come up."""
-    port = WATCH_PORT
-    with socket.socket() as s:
-        if s.connect_ex(("127.0.0.1", port)) == 0:  # taken by something else: any free port
-            with socket.socket() as f:
-                f.bind(("127.0.0.1", 0))
-                port = f.getsockname()[1]
+    port = free_port()
     p = subprocess.Popen([sys.executable, "-m", "swissroom.watch", str(out.parent), "--port", str(port)],
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                          start_new_session=True)

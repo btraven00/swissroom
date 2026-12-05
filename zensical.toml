@@ -11,6 +11,7 @@ nav = [
   { "Tasks: extract and audit" = "tasks.md" },
   { "Evidence and the live viewer" = "evidence.md" },
   { "Docker" = "docker.md" },
+  { "Benchmarks to adapt" = "references.md" },
 ]
 
 [project.theme]
