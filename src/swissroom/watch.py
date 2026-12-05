@@ -95,7 +95,7 @@ PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=
 <script>const RUN=%s;</script><script src=/watch.js></script>"""
 
 
-def handler(root: Path):
+def handler(root: Path, local_only: bool = True):
     from swissroom.classify import Classifier, host_path  # here: classify imports nothing from watch
 
     class H(BaseHTTPRequestHandler):
@@ -112,6 +112,11 @@ def handler(root: Path):
             return d if d.parent == root.resolve() and d.is_dir() else None  # no path traversal
 
         def do_GET(self):
+            # a web page elsewhere can point its own domain name at 127.0.0.1 and read this server through the
+            # browser; such requests carry that other name in Host
+            name = (self.headers.get("Host") or "").rsplit(":", 1)[0].strip("[]")
+            if local_only and name not in ("127.0.0.1", "localhost", "::1"):
+                return self.send("not found", "text/plain", 404)
             u = urlsplit(self.path)
             q = parse_qs(u.query)
             if u.path == "/":
@@ -193,7 +198,7 @@ def main():
     ap.add_argument("--host", default="127.0.0.1", help="0.0.0.0 only inside a container, published to 127.0.0.1")
     a = ap.parse_args()
     print(f"http://{a.host}:{a.port}/")
-    ThreadingHTTPServer((a.host, a.port), handler(a.runs)).serve_forever()
+    ThreadingHTTPServer((a.host, a.port), handler(a.runs, a.host in ("127.0.0.1", "localhost", "::1"))).serve_forever()
 
 
 if __name__ == "__main__":

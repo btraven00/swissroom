@@ -5,7 +5,7 @@
 | `None` (default) | nothing |
 | `"host"` | whatever the host can, including services on the host's `127.0.0.1` |
 | `Net(allow=[...], forward=[...])` | only the hosts in `allow`, through a proxy, and the `forward` ports |
-| `Net(allow="*")` | everything, through the proxy, logged |
+| `Net(allow="*")` | the whole internet, through the proxy, logged; not this machine or its local network |
 
 ## How the proxy works
 
@@ -25,6 +25,10 @@
   down, seconds.
 - `forward=[8001]` makes `127.0.0.1:8001` inside reach `127.0.0.1:8001` on the host: a local model server, say. It
   goes through the same proxy, so it is allowlisted and logged too.
+
+**`"*"` is the internet only.** A host let through by `"*"` is refused when its name resolves to a loopback,
+private or link-local address (`localhost`, `192.168.…`, the cloud metadata address `169.254.169.254`), so an open
+room cannot reach services on your machine or network. To allow one, list it by name, or use `forward=[port]`.
 
 **It fails closed.** A program that ignores the proxy variables gets no network, rather than a way around the
 proxy. Claude Code, curl, pip, uv and pixi honour them.

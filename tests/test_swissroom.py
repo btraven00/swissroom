@@ -87,7 +87,13 @@ def test_proxy_allowlist_and_forward(tmp_path):
           f"echo direct=$({c} http://127.0.0.1:{b}/); "  # not forwarded: nothing listens inside
           f"echo internet=$({c} --noproxy '*' https://example.org/)")  # no network of its own
     out = Room(net=Net(allow=[], forward=[a]), trace=False).run(fake(tmp_path, sh), ["go"], tmp_path / "run")
+    # "*" is the internet, not this machine: a forwarded port works, any other local port is still refused
+    out2 = Room(net=Net(allow="*", forward=[a]), trace=False).run(fake(tmp_path / "run", sh), ["go"], tmp_path / "run2")
     sa.shutdown(), sb.shutdown()
+    r2 = (out2 / "work" / "report.md").read_text()
+    assert "fwd=inside-ok" in r2 and "viaproxy=200" in r2 and "denied=403" in r2
+    assert any(x["port"] == b and not x["allowed"] and "local address" in x.get("reason", "")
+               for x in map(json.loads, (out2 / "net.log").read_text().splitlines()))
     r = (out / "work" / "report.md").read_text()
     assert "fwd=inside-ok" in r and "viaproxy=200" in r and "denied=403" in r
     assert "direct=000" in r and "internet=000" in r

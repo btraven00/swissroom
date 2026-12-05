@@ -35,7 +35,7 @@ CACHES = (".cache", ".npm", ".bun")  # package caches in $HOME, deleted after a 
 
 @dataclass
 class Net:
-    allow: list | str = field(default_factory=list)  # "*" = everything (logged); entries as in proxy.allowed
+    allow: list | str = field(default_factory=list)  # "*" = the whole internet (logged), but not this machine or its local network; entries as in proxy.allowed
     forward: list = field(default_factory=list)  # host 127.0.0.1 ports reachable at the same port inside
 
 
@@ -251,7 +251,7 @@ class Room:
         for inside, host in binds.items():
             a += ["--ro-bind", str(host), inside]
         if sockdir:
-            a += ["--bind", str(sockdir), "/run/swissroom"]
+            a += ["--ro-bind", str(sockdir), "/run/swissroom"]  # read-only: connecting to the socket still works
         cmd = [tool("bwrap"), *a, "--", "sh", "-c", start]
         if self.trace:
             cmd = [tool("strace"), "-f", "-qq", "-s", "4096", "-e", "trace=execve,openat", "-e", "signal=none",
@@ -299,7 +299,7 @@ class Room:
 
         try:
             if isinstance(self.net, Net):
-                allow = "*" if self.net.allow == "*" else [*self.net.allow, *(f"127.0.0.1:{p}" for p in self.net.forward)]
+                allow = [*(["*"] if self.net.allow == "*" else self.net.allow), *(f"127.0.0.1:{p}" for p in self.net.forward)]
                 with Proxy(sockdir / "proxy.sock", allow, out / "net.log"):
                     code = go()
             else:
