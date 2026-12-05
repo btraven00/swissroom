@@ -3,7 +3,9 @@ uv run --with pytest pytest -q"""
 
 import http.server
 import json
+import os
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -229,3 +231,13 @@ def test_classify_keeps_quoted_code_intact():
     a = analyse_shell('cd w; python3 -c "\nimport csv\nif 3 > 2: print(\'a > b\')\n" 2>&1 | head -5\nls')
     assert a["programs"] == ["python3", "head", "ls"]
     assert a["snippets"][0]["code"] == "\nimport csv\nif 3 > 2: print('a > b')\n" and a["snippets"][0]["libraries"] == ["csv"]
+
+
+def test_viewer_state(tmp_path):
+    from swissroom.watch import STALLED, state_of
+    (tmp_path / "session.log").write_text("x")
+    assert state_of({}, tmp_path) == "running"
+    assert state_of({"exit": 0}) == "finished" and state_of({"exit": 130, "interrupted": True}) == "interrupted"
+    old = time.time() - STALLED - 120
+    os.utime(tmp_path / "session.log", (old, old))
+    assert state_of({}, tmp_path).startswith("stalled")  # killed before it could record an exit

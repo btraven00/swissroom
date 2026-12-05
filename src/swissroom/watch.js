@@ -105,6 +105,7 @@ function given(g) {
   const st = $('state');
   st.textContent = g.state;
   live = g.state === 'running';
+  document.body.classList.toggle('live', live);  // shows the working dots under the last cell
   st.className = g.state === 'running' ? 'running' : g.state === 'finished' ? 'finished' : 'bad';
   const dl = el('dl');
   dl.append(el('dt', null, 'Files'));
@@ -150,7 +151,7 @@ function summary(s) {
   };
   section('Failures by kind (provisional)', Object.entries(a.errors));
   section('Languages', Object.entries(s.languages).map(([k, v]) => [k, v.version || '', `${plural(v.snippets, 'snippet')}, ${plural(v.lines, 'line')}`]), 'v');
-  section('Libraries', s.libraries.map(l => [l.name, l.version || (l.where === 'standard library' ? 'stdlib' : l.where ? 'loaded' : 'not loaded'), l.language || '']), 'v');
+  section('Libraries', s.libraries.map(l => [l.name, l.version || (l.where === 'standard library' ? 'stdlib' : l.where ? 'loaded' : live ? '' : 'not loaded'), l.language || '']), 'v');
   section('Tools', Object.entries(s.tools));
   section('Programs', Object.entries(s.programs).slice(0, 20));
 
@@ -166,11 +167,11 @@ function summary(s) {
 
 const hosts = new Map();
 function net(x) {
-  const key = `${x.allowed ? '' : 'denied '}${x.host}:${x.port}`;
+  const key = `${x.allowed ? (x.error ? 'failed ' : '') : 'denied '}${x.host}:${x.port}${x.error ? ' (' + x.error + ')' : ''}`;
   let row = hosts.get(key);
   if (!row) {
     if (!hosts.size) $('net').replaceChildren();
-    row = { n: 0, bytes: 0, e: el('div', x.allowed ? null : 'denied') };
+    row = { n: 0, bytes: 0, e: el('div', x.allowed && !x.error ? null : 'denied') };
     hosts.set(key, row);
     $('net').append(row.e);
   }

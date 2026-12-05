@@ -185,7 +185,12 @@ class Room:
                     else:
                         classifier.poll()
                     time.sleep(0.15)
-            except BaseException:  # Ctrl-C: take the room down with us
+            except KeyboardInterrupt:  # Ctrl-C: take the room down, still record how the run ended
+                p.kill()
+                p.wait()
+                m["interrupted"] = True
+                return 130
+            except BaseException:
                 p.kill()
                 raise
             return p.returncode
@@ -210,6 +215,8 @@ class Room:
         for c in CACHES:
             shutil.rmtree(out / "home" / c, ignore_errors=True)
         evidence.summarise(out)
+        if m.get("interrupted"):
+            raise KeyboardInterrupt
         if code != 0:
             log = (out / "session.log").read_text(errors="replace").strip().splitlines()
             raise RoomError(f"room exited {code} in {out}: " + " | ".join(log[-3:]))

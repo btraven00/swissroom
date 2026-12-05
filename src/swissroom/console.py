@@ -29,6 +29,7 @@ class Console:
         self.color = self.tty and not os.environ.get("NO_COLOR")
         self.net = Tail(self.out / "net.log")
         self.start, self.hosts, self.denied, self.frame = time.monotonic(), set(), 0, 0
+        self.unreachable = set()
         self.shown, self.judged, self.status_shown, self.said_harness = set(), set(), False, False
 
     def c(self, code: str, text: str) -> str:
@@ -79,6 +80,11 @@ class Console:
             if not x.get("allowed"):
                 self.denied += 1
                 self.line(self.c("31", f"  ⊘ denied {x['host']}:{x['port']}"))
+            elif x.get("error"):  # allowed, but the connection failed (no DNS, host down): say it once per host
+                if x["host"] not in self.unreachable:
+                    self.line(self.c("31", f"  ✗ cannot reach {x['host']}: {x['error']}"))
+                self.unreachable.add(x["host"])
+                continue
             elif x["host"] not in self.hosts:
                 self.line(self.c("2", f"  ↗ {x['host']}"))
             self.hosts.add(x["host"])

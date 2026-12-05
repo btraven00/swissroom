@@ -42,15 +42,28 @@ def meta_of(d: Path) -> dict:
         return {}
 
 
-def state_of(m: dict) -> str:
-    return "running" if "exit" not in m else ("finished" if m["exit"] == 0 else f"room failed (exit {m['exit']})")
+STALLED = 600  # seconds without a write in the run folder before a run with no exit is shown as stalled
+
+
+def state_of(m: dict, d: Path | None = None) -> str:
+    if m.get("interrupted"):
+        return "interrupted"
+    if "exit" in m:
+        return "finished" if m["exit"] == 0 else f"room failed (exit {m['exit']})"
+    # no exit recorded: still going, or the host process was killed before it could write one
+    # ponytail: judged by file times; record the host pid if viewers and runs always share a machine
+    if d:
+        idle = time.time() - max((p.stat().st_mtime for p in d.iterdir() if p.is_file()), default=time.time())
+        if idle > STALLED:
+            return f"stalled (nothing written for {int(idle // 60)} min)"
+    return "running"
 
 
 def runs_index(root: Path) -> str:
     rows = []
     for d in sorted((p for p in root.iterdir() if (p / "meta.json").exists()), key=lambda p: p.stat().st_mtime, reverse=True):
         m = meta_of(d)
-        st = state_of(m)
+        st = state_of(m, d)
         cls = "run" if st == "running" else ("ok" if st == "finished" else "bad")
         rows.append(f"<tr><td><a href='/run/{html.escape(d.name)}'>{html.escape(d.name)}</a></td>"
                     f"<td>{html.escape(str(m.get('harness', '')))}</td><td>{html.escape(str(m.get('started', '')))}</td>"
@@ -69,6 +82,7 @@ PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=
 <main>
  <section class=given><h2>Given</h2><div id=files></div><div id=prompts></div></section>
  <div id=cells></div>
+ <div id=working role=status>working<span class=dots>...</span></div>
 </main>
 <aside>
  <section><h2>Summary</h2><div id=summary><p class=quiet>Appears as the agent works.</p></div></section>
@@ -143,8 +157,9 @@ def handler(root: Path):
             try:
                 while True:
                     m = meta_of(d)
-                    finished = "exit" in m
-                    once("given", {"state": state_of(m), "harness": m.get("harness"), "started": m.get("started"),
+                    state = state_of(m, d)
+                    finished = state != "running"
+                    once("given", {"state": state, "harness": m.get("harness"), "started": m.get("started"),
                                    "net": m.get("net"), "files": m.get("files", {}),
                                    "turns": m.get("turns") or [t for t in (m.get("prompt"), m.get("followup")) if t]})
                     units = k.poll()
