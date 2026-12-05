@@ -1,5 +1,7 @@
 # swissroom
 
+[![PyPI](https://img.shields.io/pypi/v/swissroom)](https://pypi.org/project/swissroom/)
+
 Run a coding agent in a sealed room and keep the evidence of what it did. Named after Searle's Chinese room (an
 agent works on what comes in, judged by what it passes out), with airs of the
 Swiss mountains (picture a sealed bunker, with only a guarded way out).
