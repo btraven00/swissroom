@@ -21,6 +21,7 @@ classifiers = [
 swissroom-watch = "swissroom.watch:main"
 swissroom-evidence = "swissroom.evidence:main"
 swissroom-classify = "swissroom.classify:main"
+swissroom-scrub = "swissroom.scrub:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]

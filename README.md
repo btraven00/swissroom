@@ -59,15 +59,24 @@ CLAUDE_CODE_OAUTH_TOKEN=... uv run examples/iris/run.py --variant confounded \
 swissroom-watch examples/iris/runs                        # in another terminal, to follow it live
 ```
 
-Each run writes `score.json` (truth, answer, verdict) next to the usual evidence. With a real harness the room has
-no network but the proxy, which by default lets everything through and logs it in `net.log`. Pass `--allow HOST ...`
-to restrict it.
+Each run writes `score.json` (truth, answer, verdict) next to the usual evidence. With the claude harness the room
+reaches `api.anthropic.com` only, through the proxy. `--allow HOST ...` changes the list; `--allow '*'` lets everything
+through and logs it in `net.log`.
+
+`examples/qrdata/run.py` runs questions from the QRData benchmark the same way; see `docs/references.md`.
+
+## What the room does not protect
+
+The credential you pass in (`pass_env`) is inside the room, where the agent can read it, and the agent can send data
+to every host on the allowlist. Keep the allowlist to the model API. The credential is not written to any file of
+the run and is not on any command line. Each run ends with a scrub that redacts it from the records if the agent
+printed it; `swissroom-scrub runs/` does the same for existing runs.
 
 ## Development
 
 ```bash
 uv sync            # .venv with the package (editable) and the dev group (pytest)
-uv run pytest      # real rooms with a fake harness: no API key, no internet
+uv run pytest      # real rooms with a fake harness: no API key (one test builds an environment from PyPI; skipped offline)
 uv build           # dist/swissroom-*.whl and .tar.gz
 uv run --only-group docs zensical serve    # the docs at http://127.0.0.1:8000/
 docker build -t swissroom:dev . && tests/in-image.sh   # the image, tested

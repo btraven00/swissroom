@@ -26,6 +26,7 @@ from swissroom.classify import Classifier
 from swissroom.console import Console, net_label
 from swissroom.harness import Harness
 from swissroom.proxy import Proxy
+from swissroom.scrub import scrub
 
 HERE = Path(__file__).parent
 PROXY_PORT = 3128
@@ -46,9 +47,19 @@ class RoomError(Exception):
     """The sandbox itself failed (the runner always exits 0, so any other exit is bwrap, strace or script)."""
 
 
-def base_args(env: dict, net) -> list:
-    """bwrap arguments shared by every room: the filesystem skeleton, the environment, the network mode."""
-    a = ["--unshare-all", "--die-with-parent", "--clearenv",
+def tool(name: str) -> str:
+    """Absolute path of a host program: rooms are started with the room's own environment, so not through PATH."""
+    path = shutil.which(name)
+    if not path:
+        raise RoomError(f"{name} is not installed on the host")
+    return path
+
+
+def base_args(net) -> list:
+    """bwrap arguments shared by every room: the filesystem skeleton and the network mode.
+    The environment is NOT here: bwrap inherits it from the process that starts it, which is given exactly the
+    room's variables. On the command line (--setenv) a credential would show in `ps`, trace.log and session.log."""
+    a = ["--unshare-all", "--die-with-parent",
          "--ro-bind", "/usr", "/usr", "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
          "--symlink", "usr/lib64", "/lib64",
          "--ro-bind-try", "/etc/ssl", "/etc/ssl", "--ro-bind-try", "/etc/ca-certificates", "/etc/ca-certificates",
@@ -58,19 +69,18 @@ def base_args(env: dict, net) -> list:
          "--proc", "/proc", "--dev", "/dev"]
     if net == "host":
         a += ["--share-net", "--ro-bind-try", "/etc/resolv.conf", "/etc/resolv.conf"]
-    for k, v in env.items():
-        a += ["--setenv", k, v]
     return a
 
 
 def build(host_dir: Path, at: str, cmd: list, path: str = "/usr/bin", ro: dict | None = None):
     """Run cmd with host_dir writable at `at` and the host network, e.g. install an environment at the path
     rooms will mount it at, so absolute prefixes match."""
-    a = base_args({"HOME": "/home/builder", "PATH": path, "LANG": "C.UTF-8"}, "host")
+    a = base_args("host")
     a += ["--tmpfs", "/tmp", "--tmpfs", "/home", "--dir", "/home/builder", "--bind", str(host_dir), at, "--chdir", at]
     for inside, host in (ro or {}).items():
         a += ["--ro-bind", str(host), inside]
-    subprocess.run(["bwrap", *a, "--", *cmd], check=True)
+    subprocess.run([tool("bwrap"), *a, "--", *cmd], check=True,
+                   env={"HOME": "/home/builder", "PATH": path, "LANG": "C.UTF-8"})
 
 
 ENV_AT = "/opt/env"  # where a pre-built environment sits inside the room
@@ -235,16 +245,16 @@ class Room:
             ports = " ".join(str(p) for p in [PROXY_PORT, *self.net.forward])
             start = f"python3 /opt/swissroom/bridge.py /run/swissroom/proxy.sock {ports} && {start}"
 
-        a = base_args(env, self.net)
+        a = base_args(self.net)
         a += ["--bind", str(out / "tmp"), "/tmp", "--tmpfs", "/home", "--bind", str(out / "home"), "/home/user",
               "--bind", str(work), "/home/user/work", "--chdir", "/home/user/work"]
         for inside, host in binds.items():
             a += ["--ro-bind", str(host), inside]
         if sockdir:
             a += ["--bind", str(sockdir), "/run/swissroom"]
-        cmd = ["bwrap", *a, "--", "sh", "-c", start]
+        cmd = [tool("bwrap"), *a, "--", "sh", "-c", start]
         if self.trace:
-            cmd = ["strace", "-f", "-qq", "-s", "4096", "-e", "trace=execve,openat", "-e", "signal=none",
+            cmd = [tool("strace"), "-f", "-qq", "-s", "4096", "-e", "trace=execve,openat", "-e", "signal=none",
                    "-o", str(out / "trace.log"), *cmd]
 
         m = {**(meta or {}), "harness": harness.name, "turns": turns, "net": net_label(self.net),
@@ -256,7 +266,8 @@ class Room:
         # script gives the harness a real pty (TUIs work) and records everything to session.log on the host.
         # No --new-session in bwrap: TUIs need the controlling tty; it is script's private pty, so TIOCSTI
         # cannot reach the host.
-        run = ["script", "-qfec", shlex.join(cmd), str(out / "session.log")]
+        run = [tool("script"), "-qfec", shlex.join(cmd), str(out / "session.log")]
+        env["SHELL"] = "/bin/sh"  # script runs the command with $SHELL; env is the whole environment from here on
         classifier = Classifier(out)  # tags every action as it happens -> units.jsonl
         console = Console(out, classifier) if self.show == "pretty" else None
         if console:
@@ -264,9 +275,9 @@ class Room:
 
         def go() -> int:
             if self.show == "raw":  # the harness's own output, on this terminal
-                return subprocess.run(run, env={**os.environ, "SHELL": "/bin/sh"}).returncode
+                return subprocess.run(run, env=env).returncode
             # stdin detached: script would otherwise put this terminal in raw mode and garble our lines
-            p = subprocess.Popen(run, env={**os.environ, "SHELL": "/bin/sh"}, stdin=subprocess.DEVNULL,
+            p = subprocess.Popen(run, env=env, stdin=subprocess.DEVNULL,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             try:
                 while p.poll() is None:
@@ -306,6 +317,8 @@ class Room:
         for c in CACHES:
             shutil.rmtree(out / "home" / c, ignore_errors=True)
         evidence.summarise(out)
+        # last, over everything written: the agent can print a credential, which then sits in the logs and units
+        scrub(out, {v: os.environ[v] for v in self.pass_env if os.environ.get(v)})
         if m.get("interrupted"):
             raise KeyboardInterrupt
         if code != 0:

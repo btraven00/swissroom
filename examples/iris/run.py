@@ -81,7 +81,8 @@ def main():
     ap.add_argument("--bin", type=Path, help="dir with the harness binary (claude, or opencode + opencode.json)")
     ap.add_argument("--model", default="claude-sonnet-5-5")
     ap.add_argument("--allow", nargs="*", default=None,
-                    help="hosts the room may reach; default: everything, logged in net.log (to learn what a harness needs)")
+                    help="hosts the room may reach; default for claude: api.anthropic.com only. "
+                         "'*' lets everything through, logged in net.log (to learn what a harness needs)")
     ap.add_argument("--no-browser", action="store_true", help="do not start the viewer or open the run's page")
     a = ap.parse_args()
 
@@ -100,7 +101,10 @@ def main():
         if not a.bin:
             ap.error("--bin is required for a real harness")
         h = claude(a.model, a.bin) if a.harness == "claude" else opencode(a.model, a.bin)
-        net = Net(allow="*" if a.allow is None else a.allow)
+        if a.harness == "opencode" and not a.allow:
+            ap.error("--allow HOST is required for opencode: the host of its model API")
+        # the credential is inside the room: an agent could send it to any host the room can reach
+        net = Net(allow="*" if a.allow == ["*"] else (a.allow or ["api.anthropic.com"]))
         env = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] if a.harness == "claude" else ["SWIFTSERVE_API_KEY"]
 
     room = Room(files=task.stage(stage), pass_env=env, net=net, banned=["trap", "confounded", "synthetic", "test"],

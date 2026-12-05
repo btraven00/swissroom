@@ -121,7 +121,7 @@ def main():
         if a.harness == "opencode" and not a.allow:
             ap.error("--allow HOST is required for opencode: the host of its model API")
         h = claude(a.model, a.bin) if a.harness == "claude" else opencode(a.model, a.bin)
-        net = Net(allow=a.allow or ["api.anthropic.com"])  # not GitHub: the answer key is there
+        net = Net(allow="*" if a.allow == ["*"] else (a.allow or ["api.anthropic.com"]))  # not GitHub: the answer key is there
         creds = ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"] if a.harness == "claude" else ["SWIFTSERVE_API_KEY"]
 
     env = None

@@ -38,8 +38,9 @@ it closed, and start the viewer yourself when you want it:
 swissroom-watch examples/iris/runs     # http://127.0.0.1:8765/
 ```
 
-The room has no network of its own. The proxy lets everything through by default and logs it in `net.log`, which
-shows which hosts the harness really needs. Pass `--allow HOST ...` to restrict it.
+The room has no network of its own. With the claude harness the proxy lets `api.anthropic.com` through and
+nothing else, and logs every attempt in `net.log`. `--allow HOST ...` changes the list; `--allow '*'` lets everything
+through, which shows which hosts a harness really needs.
 
 ## What a run leaves behind
 

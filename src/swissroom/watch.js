@@ -19,14 +19,98 @@ async function openFile(path, fallback) {
   $('viewer').showModal();
   try {
     const r = await fetch(`/file?run=${encodeURIComponent(RUN)}&path=${encodeURIComponent(path)}`);
-    $('vcode').textContent = r.ok ? pretty(path, await r.text()) : (fallback ?? 'This file is no longer in the run folder.');
+    if (r.ok) showFile(path, await r.text());
+    else $('vcode').textContent = fallback ?? 'This file is no longer in the run folder.';
   } catch { $('vcode').textContent = fallback ?? 'Could not read the file.'; }
 }
 
-// JSON files are shown indented; anything that does not parse is shown as it is
+// JSON files are shown indented and coloured; anything that does not parse is shown as it is
 function pretty(path, text) {
-  if (!/\.json$/i.test(path)) return text;
-  try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return text; }
+  if (!/\.json$/i.test(path)) return null;
+  try { return JSON.stringify(JSON.parse(text), null, 2); } catch { return null; }
+}
+
+function jsonNodes(text) {
+  const frag = document.createDocumentFragment();
+  const re = /("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    frag.append(text.slice(last, m.index));
+    if (m[1]) frag.append(el('span', m[2] ? 'jk' : 'js', m[1]), m[2] || '');  // key or string
+    else frag.append(el('span', m[3] ? 'jl' : 'jn', m[0]));  // true/false/null or number
+    last = re.lastIndex;
+  }
+  frag.append(text.slice(last));
+  return frag;
+}
+
+function showFile(path, text) {
+  const json = pretty(path, text);
+  if (json == null) $('vcode').textContent = text;
+  else $('vcode').replaceChildren(jsonNodes(json));
+}
+
+// A small Markdown renderer for the agent's messages. It builds elements and sets their text: no HTML from the
+// agent is ever parsed. Covers what agents write: headings, lists, code, tables, bold, italic, links.
+function inline(parent, text) {
+  const re = /(`[^`]+`)|(\*\*[^*]+\*\*)|(\*[^*\s][^*]*\*)|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g;
+  let last = 0, m;
+  while ((m = re.exec(text))) {
+    parent.append(text.slice(last, m.index));
+    if (m[1]) parent.append(el('code', null, m[1].slice(1, -1)));
+    else if (m[2]) { const b = el('strong'); inline(b, m[2].slice(2, -2)); parent.append(b); }
+    else if (m[3]) parent.append(el('em', null, m[3].slice(1, -1)));
+    else {
+      const a = el('a', null, m[4]);
+      a.href = m[5]; a.target = '_blank'; a.rel = 'noopener noreferrer';
+      parent.append(a);
+    }
+    last = re.lastIndex;
+  }
+  parent.append(text.slice(last));
+}
+
+function markdown(text) {
+  const root = el('div', 'md'), lines = text.split('\n');
+  const item = /^\s*([-*+]|\d+[.)])\s+/, row = /^\s*\|.*\|\s*$/;
+  const cellsOf = l => l.trim().replace(/^\||\|$/g, '').split('|').map(c => c.trim());
+  let i = 0, m;
+  while (i < lines.length) {
+    const l = lines[i];
+    if (/^\s*```/.test(l)) {
+      const buf = [];
+      for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) buf.push(lines[i]);
+      i++;
+      root.append(el('pre', 'code', buf.join('\n')));
+    } else if ((m = /^(#{1,6})\s+(.*)/.exec(l))) {
+      const h = el('h' + Math.min(6, m[1].length + 2));  // h3 and below: the page's own headings stay above
+      inline(h, m[2]); root.append(h); i++;
+    } else if (item.test(l)) {
+      const list = el(/^\s*\d/.test(l) ? 'ol' : 'ul');
+      while (i < lines.length && item.test(lines[i])) {
+        let t = lines[i++].replace(item, '');
+        while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !item.test(lines[i])) t += ' ' + lines[i++].trim();
+        const li = el('li'); inline(li, t); list.append(li);
+      }
+      root.append(list);
+    } else if (row.test(l) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+      const t = el('table'), head = el('tr');
+      for (const c of cellsOf(l)) { const th = el('th'); inline(th, c); head.append(th); }
+      t.append(head);
+      for (i += 2; i < lines.length && row.test(lines[i]); i++) {
+        const tr = el('tr');
+        for (const c of cellsOf(lines[i])) { const td = el('td'); inline(td, c); tr.append(td); }
+        t.append(tr);
+      }
+      root.append(t);
+    } else if (!l.trim()) i++;
+    else {
+      const buf = [l];
+      for (i++; i < lines.length && lines[i].trim() && !/^\s*```|^#{1,6}\s/.test(lines[i]) && !item.test(lines[i]) && !row.test(lines[i]); i++) buf.push(lines[i]);
+      const p = el('p'); inline(p, buf.join('\n')); root.append(p);
+    }
+  }
+  return root;
 }
 
 function block(parent, cls, text, summary, open) {
@@ -86,6 +170,7 @@ function render(u) {
     body.append(el('div', 'label', `Prompt, turn ${u.turn}`), el('div', null, u.text));
     body.lastChild.style.whiteSpace = 'pre-wrap';
   } else if (u.type === 'result') body.textContent = `Turn ${u.turn} done: ${plural(u.steps ?? 0, 'step')}, $${(u.cost || 0).toFixed(2)}, ${u.seconds}s`;
+  else if (u.type === 'message') body.append(markdown(u.text || ''));
   else body.textContent = u.text;
   cell.append(body);
   if (fresh) { cells.set(u.id, cell); $('cells').append(cell); }

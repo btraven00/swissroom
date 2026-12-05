@@ -245,7 +245,10 @@ def test_viewer_state(tmp_path):
 
 def test_qrdata_scoring():
     import importlib.util
-    spec = importlib.util.spec_from_file_location("qrdata_run", Path(__file__).parent.parent / "examples/qrdata/run.py")
+    src = Path(__file__).parent.parent / "examples/qrdata/run.py"
+    if not src.exists():
+        pytest.skip("examples/ is not here (tests run inside the image)")
+    spec = importlib.util.spec_from_file_location("qrdata_run", src)
     qr = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(qr)
     num = lambda gold: {"answer": gold, "meta_data": {"question_type": "numerical"}}
@@ -279,3 +282,27 @@ def test_environment(tmp_path):
     summary = json.loads((out / "summary.json").read_text())
     assert [l for l in summary["libraries"] if l["name"] == "six"][0]["version"] == v
     assert summary["classifier"]["taxonomy"] and len(summary["classifier"]["rules_sha256"]) == 64
+
+
+def test_credentials_stay_out_of_the_records(tmp_path, monkeypatch):
+    """A passed-in secret reaches the agent, but is in no file of the run and on no command line."""
+    secret = "sk-test-0123456789abcdefghij"
+    monkeypatch.setenv("FAKE_KEY", secret)
+    monkeypatch.setenv("HOST_ONLY", "must-not-enter")
+    sh = 'test -n "$FAKE_KEY" && echo has-key; echo "host=[$HOST_ONLY]"; cat /proc/1/cmdline /proc/self/cmdline | tr "\\0" " " | grep -c sk-test'
+    out = Room(pass_env=["FAKE_KEY"], show="none").run(fake(tmp_path, sh), ["go"], tmp_path / "run")
+    report = (out / "work" / "report.md").read_text()
+    assert "has-key" in report and "host=[]" in report  # passed in; the rest of the host environment is not
+    assert report.rstrip().splitlines()[-1] == "0"  # not in the command lines inside
+    leaks = [str(f) for f in out.rglob("*") if f.is_file() and secret.encode() in f.read_bytes()]
+    assert leaks == []
+    assert "scrubbed" not in json.loads((out / "meta.json").read_text())  # nothing had to be redacted
+
+    # an agent that prints the credential: it lands in its output, and the scrubber takes it out of every record
+    sh = 'echo "key is $FAKE_KEY"; echo "$FAKE_KEY" > note.txt; echo sk-a''nt-api03-ABCDEFGHIJKLMNOPQRSTUVWX'
+    out = Room(pass_env=["FAKE_KEY"], show="none").run(fake(tmp_path / "run", sh), ["go"], tmp_path / "run2")
+    assert [str(f) for f in out.rglob("*") if f.is_file() and secret.encode() in f.read_bytes()] == []
+    report = (out / "work" / "report.md").read_text()
+    assert "key is [REDACTED:FAKE_KEY]" in report and "[REDACTED:anthropic]" in report and "sk-ant" not in report
+    done = json.loads((out / "meta.json").read_text())["scrubbed"]
+    assert done["work/note.txt"] == 1 and "work/report.md" in done

@@ -43,8 +43,24 @@ Room(..., pass_env=["CLAUDE_CODE_OAUTH_TOKEN"])
     room exists to prevent. Claude Code also refreshes that login and writes the file back. The token passes the
     login in and nothing else.
 
-The token, like an API key, is passed only as an environment variable. It is not written to `meta.json` or the
-logs, but the agent can read it inside the room. Treat it like a password and revoke it when a study ends.
+The token, like an API key, is passed only as an environment variable, never on a command line. It is not written
+to any file of the run (a test checks this), but the agent can read it inside the room and could send it to any
+host on the allowlist. Keep the allowlist to the model API, treat the token like a password and revoke it when a
+study ends.
+
+As a second line of defence, every run ends with a scrub: the values of the variables passed in, and anything
+shaped like an Anthropic, GitHub or Hugging Face credential, are replaced by `[REDACTED:name]` in every file of the
+run, including the agent's own files. An agent that prints its key therefore does not leave it in the logs.
+`meta.json` lists what was redacted under `scrubbed`. Until the run ends, the live logs can still hold it.
+
+```bash
+swissroom-scrub runs/        # scrub existing runs in place; --env NAME ... adds variables to redact by value
+```
+
+!!! warning "Runs made before 5 December 2026"
+    Earlier versions passed the environment on bubblewrap's command line, so the credential was recorded in
+    `trace.log` and `session.log`. Run `swissroom-scrub` on those runs before sharing them, and renew the
+    credential if any were shared unscrubbed.
 
 In a run, `session.log`'s first event shows `"apiKeySource"`. It is `"none"` when the subscription token was used.
 

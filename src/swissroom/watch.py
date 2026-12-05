@@ -70,13 +70,13 @@ def runs_index(root: Path) -> str:
                     f"<td class='{cls}'>{st}</td></tr>")
     body = "".join(rows) or "<tr><td>No runs here yet. Start one and it shows up.</td></tr>"
     return (f"<!doctype html><meta charset=utf-8><title>swissroom runs</title><link rel=stylesheet href=/watch.css>"
-            f"<main class=index><h1>Runs</h1><table>{body}</table></main>"
+            f"<header><a class=brand href=/>swissroom</a></header><main class=index><h1>Runs</h1><table>{body}</table></main>"
             f"<script>setTimeout(()=>location.reload(),5000)</script>")
 
 
 PAGE = """<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
 <title>%s</title><link rel=stylesheet href=/watch.css>
-<header><a href=/>Runs</a><h1>%s</h1><span id=state></span></header>
+<header><a class=brand href=/>swissroom</a><a href=/>Runs</a><h1>%s</h1><span id=state></span></header>
 <nav id=strip aria-label="Actions in this run"></nav>
 <div class=layout>
 <main>
